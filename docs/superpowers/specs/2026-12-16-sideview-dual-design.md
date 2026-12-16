@@ -1,7 +1,7 @@
 # iDrive 7 MGU 双屏侧视摄像头应用设计
 
 - 日期：2026-12-16
-- 状态：待评审（聊天中的架构设计已获批准）
+- 状态：已批准（2026-12-16）
 - 目标平台：iDrive 7 MGU，原厂 360° 全景影像
 - 工作名称：Side View Dual
 - 内部命名空间：`sideview-dual`
@@ -55,14 +55,14 @@ BMW AVB 摄像头流
 sideview-dual-receiver
         │  只解码一次，写入独立 3-slot ring
         ▼
-/dev/shm/sideview-dual-video
+/dev/shm/mgu-video-sideview-dual
         ├──► mgu-render：车机屏悬浮层
         └──► sideview-dual-bridge
                     │  I420 → atlas
                     ▼
              cluster-render：仪表屏 map 目标
 
-sideview-dual-bridge ──► mgu-render：video(id, FILE) + layer 控制
+sideview-dual-bridge ──► mgu-render：VIDEO(id=1, FILE) + layer 控制
 
 OAP 应用（sideview-dual）
   ├─ 设置页与状态显示
@@ -103,10 +103,10 @@ OAP 应用通过以下接口控制摄像头：
 - 实例：`1`
 - 建立客户端会话：`clientAttach(CLIENT_INDIRECT)`，保存返回的 cookie。
 - 激活显示：`changeState(cookie, { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: 3 | 4 })`。
-- 空闲预热：`changeState` 到 `DR_STANDBY`。
+- 空闲预热：attach 后保持摄像头原有的 `DR_STANDBY`，不主动调用 `changeState`。
 - 释放会话：`clientDetach(cookie)`。
 - attach 后允许约 10 秒预热；预热完成前不显示视频，设置页显示“摄像头预热中”。
-- 任何原厂摄像头占用出现时，优先级高于本应用；必要时先切 `DR_STANDBY`，再执行 `clientDetach`。
+- 任何原厂摄像头占用出现时，优先级高于本应用；如果本应用曾请求 `DR_ACTIVE`，先切回 `DR_STANDBY`，再按原厂占用需要执行 `clientDetach`。
 
 ### 4.2 AVB 流与共享帧文件
 
@@ -116,9 +116,9 @@ OAP 应用通过以下接口控制摄像头：
 
 写入独立的 3-slot ring：
 
-- 路径：`/dev/shm/sideview-dual-video`
+- 路径：`/dev/shm/mgu-video-sideview-dual`。`mgu-render` 仅接受 `/dev/shm/mgu-video-<name>`，其中 `<name>` 只能包含字母、数字、`-`、`_`、`.`，不以 `.` 开头且不超过 64 个字符。
 - 文件头：64 字节
-- magic：`0x4656474d`（`MVGF`）
+- magic：`0x4656474d`（字节序列 `MGVF`）
 - version：`1`
 - 宽：`1088`
 - 高：`408`
@@ -126,7 +126,10 @@ OAP 应用通过以下接口控制摄像头：
 - offset 16：`sequence`
 - offset 20：当前 slot 索引
 - offset 24：slot 数量
-- offset 36：格式字 `0`，表示 I420
+- offset 28：matrix `1`（BT.709）
+- offset 32：range `0`（limited）
+- offset 36：format `0`（I420）
+- offset 40–63：保留为 0
 - slot 内容：planar I420，即 `Y(w×h)`、`U(w/2×h/2)`、`V(w/2×h/2)`
 
 接收器负责：
@@ -141,8 +144,8 @@ OAP 应用通过以下接口控制摄像头：
 - `sideview-dual-bridge` 通过 `mgu-render` 的 socket 连接：
   - 首选：`/run/mgu-render/render.sock`
   - 兼容：`/run/mgu-renderd/renderd.sock`
-- 使用 `video(id, FILE)` 绑定 `/dev/shm/sideview-dual-video`，其中 `id` 为 `sideview-dual-video`。
-- 使用 `videoOp(...)` 创建和更新 `layer` 悬浮层。
+- 使用 native `VIDEO` 消息绑定 `/dev/shm/mgu-video-sideview-dual`：载荷为小端 `u32 id`（本应用固定为 `1`）后接 UTF-8 路径原始字节；消息 framing 只做 4 字节对齐零填充，不额外写入 NUL 字节。
+- 使用 `videoOp(1, x, y, w, h, radius)` 在 `layer` 中绘制视频；`id` 必须与 `VIDEO` 消息中的数值一致。
 - 车机屏分辨率为 1920×720。
 - 视频保持 1088:408 的宽高比，默认几何参数为：
   - `w=640`，`h=240`
@@ -196,7 +199,7 @@ OAP 应用与 `sideview-dual-bridge` 使用本地 Unix socket：
 | --- | --- | --- |
 | 仅左侧有效 | 左转 | 显示 `perspective=3` |
 | 仅右侧有效 | 右转 | 显示 `perspective=4` |
-| 左右同时有效 | 双闪或冲突 | 立即隐藏；摄像头切回 `DR_STANDBY`，不进入 `ACTIVE` |
+| 左右同时有效 | 双闪或冲突 | 立即隐藏；若本应用曾进入 `ACTIVE`，则切回 `DR_STANDBY`；不进入 `ACTIVE` |
 | 左转切右转或右转切左转 | 方向切换 | 立即切换到新方向 |
 | 连续 900 ms 未再检测到当前方向有效脉冲 | 转向结束 | 隐藏画面 |
 
@@ -218,9 +221,9 @@ OAP 应用与 `sideview-dual-bridge` 使用本地 Unix socket：
 | 状态 | 条件 | 摄像头 | 接收器 | 显示 |
 | --- | --- | --- | --- | --- |
 | `DISABLED` | 两块屏都关闭 | 释放 | 停止 | 全部隐藏 |
-| `PREWARM` | 功能启用、无原厂占用、无转向灯 | attach 并保持 `DR_STANDBY` | 运行 | 全部隐藏 |
+| `PREWARM` | 功能启用、无原厂占用、无转向灯 | attach，保持原有 `DR_STANDBY`，不调用 `changeState` | 运行 | 全部隐藏 |
 | `ACTIVE` | 有有效转向灯、至少一块屏启用、无原厂占用 | `DR_ACTIVE` | 运行 | 在启用屏幕显示 |
-| `YIELD` | 原厂 360/泊车/倒车占用 | 先 `DR_STANDBY`，必要时 detach | 停止 | 全部隐藏 |
+| `YIELD` | 原厂 360/泊车/倒车占用 | 若曾进入 `ACTIVE` 先 `DR_STANDBY`，必要时 detach | 停止 | 全部隐藏 |
 | `FAULT` | 接收器、helper 或摄像头会话故障 | 释放 | 停止或退避重启 | 全部隐藏 |
 
 状态说明：
@@ -230,7 +233,8 @@ OAP 应用与 `sideview-dual-bridge` 使用本地 Unix socket：
 
 预热策略：
 
-- 功能启用且没有原厂占用时，允许提前 attach 并保持 `DR_STANDBY`，以缩短转向灯触发后的首帧延迟。
+- 功能启用且没有原厂占用时，允许提前 attach 并保持摄像头原有 `DR_STANDBY`，不主动调用 `changeState`，以缩短转向灯触发后的首帧延迟。
+- 从 `ACTIVE` 退回 `PREWARM`（转向灯关闭或双闪）时，发送 `DR_STANDBY`，perspective 使用上次方向；从未激活过时默认使用 `3`。
 - 一旦检测到原厂摄像头会话、泊车辅助或倒车状态，立即进入 `YIELD`，优先保证原厂功能。
 - 如果实车验证发现预热会话会导致原厂 360° 启动失败或延迟，则必须改为只在 `ACTIVE` 状态 attach；该替代方案以增加首帧延迟换取原厂功能绝对优先，验收以原厂功能不受影响为准。
 
@@ -247,7 +251,7 @@ OAP 应用与 `sideview-dual-bridge` 使用本地 Unix socket：
 
 - 立即隐藏仪表屏和车机屏上的本应用画面。
 - 停止本应用 AVB 接收器，避免与原厂视频流竞争。
-- 将摄像头会话切到 `DR_STANDBY`；原厂需要独占时执行 `clientDetach`。
+- 如果本应用曾请求 `DR_ACTIVE`，先将摄像头会话切到 `DR_STANDBY`；原厂需要独占时执行 `clientDetach`。未进入过 `ACTIVE` 的 `PREWARM` 会话可以直接释放。
 - 不弹出遮挡原厂画面的提示。
 
 原厂功能退出后：
