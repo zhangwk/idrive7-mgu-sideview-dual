@@ -11,6 +11,7 @@ const GZIP_OS_UNIX = 3;
 const RELEASE_BASE = 'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/catalog/';
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const MGU_HMI = ['ID7'];
+const TOOL_ID = 'sideview-dual-tool';
 const TOOL_PASS_THROUGH = [
     'mguHmi',
     'mguProvides',
@@ -315,8 +316,8 @@ function packageRelease(options) {
     const appPkg = info.appPkg;
     const receiverData = validateReceiver(root, opts.receiverPath);
 
-    if (component.id !== 'sideview-dual' || component.kind !== 'tool') {
-        throw new Error('component.json must describe the sideview-dual tool');
+    if (component.id !== TOOL_ID || component.kind !== 'tool') {
+        throw new Error('component.json must describe the sideview-dual-tool tool');
     }
     if (appPkg.name !== 'sideview_dual') {
         throw new Error('app/package/package.json name must be sideview_dual');

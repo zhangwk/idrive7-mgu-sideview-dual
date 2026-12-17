@@ -122,7 +122,7 @@ module.exports = async function run() {
             receiverPath: fake
         });
 
-        const toolName = 'sideview-dual@' + VERSION + '.tgz';
+        const toolName = 'sideview-dual-tool@' + VERSION + '.tgz';
         const appName = 'sideview_dual@' + VERSION + '.tgz';
         assert.strictEqual(path.basename(result.toolArtifact), toolName);
         assert.strictEqual(path.basename(result.appArtifact), appName);
@@ -144,7 +144,7 @@ module.exports = async function run() {
         assert.strictEqual(catalog.schema, 2);
         assert.strictEqual(catalogData.toString('utf8').endsWith('\n'), true);
         assert.strictEqual(catalog.components.length, 2);
-        assert.strictEqual(catalog.components[0].id, 'sideview-dual');
+        assert.strictEqual(catalog.components[0].id, 'sideview-dual-tool');
         assert.strictEqual(catalog.components[1].id, 'sideview_dual');
         assert.strictEqual(catalog.components[0].kind, 'tool');
         assert.strictEqual(catalog.components[1].kind, 'app');
@@ -152,7 +152,7 @@ module.exports = async function run() {
         assert.deepStrictEqual(catalog.components[1].mguHmi, ['ID7']);
         assert.strictEqual(catalog.components[0].uninstallable, true);
         assert.strictEqual(catalog.components[1].uninstallable, true);
-        assert.deepStrictEqual(catalog.components[1].requires, { 'sideview-dual': VERSION });
+        assert.deepStrictEqual(catalog.components[1].requires, { 'sideview-dual-tool': VERSION });
         catalog.components.forEach(function (component, index) {
             const data = index === 0 ? toolData : appData;
             assert.strictEqual(component.version, VERSION);
@@ -173,7 +173,7 @@ module.exports = async function run() {
 
         const tool = releaseModule.untar(toolData);
         const toolManifest = JSON.parse(tool['component.json'].data.toString('utf8'));
-        assert.strictEqual(toolManifest.id, 'sideview-dual');
+        assert.strictEqual(toolManifest.id, 'sideview-dual-tool');
         assert.strictEqual(toolManifest.kind, 'tool');
         assert.strictEqual(toolManifest.version, VERSION);
         assert.strictEqual(Object.prototype.hasOwnProperty.call(toolManifest, 'requires'), false);

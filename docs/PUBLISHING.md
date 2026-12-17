@@ -36,7 +36,7 @@ npm run package:release
 
 输出到 `dist/`：
 
-- `sideview-dual@0.1.0.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
+- `sideview-dual-tool@0.1.0.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
 - `sideview_dual@0.1.0.tgz`：扁平 OAP 应用包，`package.json` 位于 tgz 根目录。
 - `catalog.json`：schema 2 目录，声明两个组件、版本、sha256、size 和下载 URL。
 
@@ -48,7 +48,7 @@ npm run package:release
 
 - 标签必须是 `catalog`。
 - Release 名称也建议为 `catalog`。
-- 上传 `dist/sideview-dual@0.1.0.tgz`。
+- 上传 `dist/sideview-dual-tool@0.1.0.tgz`。
 - 上传 `dist/sideview_dual@0.1.0.tgz`。
 - 最后上传 `dist/catalog.json`。
 
@@ -81,11 +81,11 @@ catalog 中 `sideview_dual` 应用声明：
 ```json
 {
   "requires": {
-    "sideview-dual": "0.1.0"
+    "sideview-dual-tool": "0.1.0"
   }
 }
 ```
 
-因此 mgu-store 会先安装工具 `sideview-dual`，再安装应用 `sideview_dual`。工具包含 receiver 和 bridge helper，应用包含 OAP 程序和 ID7 HMI 资源。两个组件都声明 `mguHmi: ["ID7"]`，不应安装到 ID8。
+因此 mgu-store 会先安装工具 `sideview-dual-tool`，再安装应用 `sideview_dual`。工具包含 receiver 和 bridge helper，应用包含 OAP 程序和 ID7 HMI 资源。两个组件都声明 `mguHmi: ["ID7"]`，不应安装到 ID8。
 
 安装后的启动顺序和验收仍以 `docs/deployment.md`、`docs/vehicle-acceptance.md` 为准；部署前必须停用或卸载 Turn View，并不得卸载 `mgu-render` 或 `cluster-render`。

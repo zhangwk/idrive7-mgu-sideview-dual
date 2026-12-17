@@ -79,10 +79,10 @@ mgu-store 需要读取当前 Release：
 - Release tag：`catalog`
 - Release name：`catalog`
 - 资产：`catalog.json`
-- 资产：`sideview-dual@0.1.0.tgz`
+- 资产：`sideview-dual-tool@0.1.0.tgz`
 - 资产：`sideview_dual@0.1.0.tgz`
 
-添加源后，在商店安装 `sideview_dual`（显示名 Side View Dual）。`catalog.json` 中 `sideview_dual` 依赖工具 `sideview-dual`，所以 mgu-store 会先安装工具，再安装应用。工具包含 receiver、bridge helper 和 systemd units；应用包含 OAP 程序和 ID7 HMI 资源。
+添加源后，在商店安装 `sideview_dual`（显示名 Side View Dual）。`catalog.json` 中 `sideview_dual` 依赖工具 `sideview-dual-tool`，所以 mgu-store 会先安装工具，再安装应用。工具包含 receiver、bridge helper 和 systemd units；应用包含 OAP 程序和 ID7 HMI 资源。
 
 本应用声明 `mguHmi: ["ID7"]`，只适用于 iDrive 7 MGU + 原厂 360° 全景影像，不要安装到 ID8。
 
