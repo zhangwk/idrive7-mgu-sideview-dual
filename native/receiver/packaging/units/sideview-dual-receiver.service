@@ -1,0 +1,22 @@
+[Unit]
+Description=Side View Dual AVB camera receiver
+After=media-bus.service
+Conflicts=bimmerhub-cam34.service bimmerhub-cam34.socket
+
+[Service]
+Type=simple
+User=hmi_5000
+Group=hmi_5000
+SupplementaryGroups=mgu_ufipc tm_oap_app video
+ExecStartPre=+/bin/sh /var/opt/sideview-dual/current/prepare-video-ring.sh
+ExecStart=/var/opt/sideview-dual/current/sideview-dual-receiver
+ExecStopPost=+/bin/rm -f /dev/shm/mgu-video-sideview-dual
+Nice=5
+CPUQuota=100%
+MemoryLimit=192M
+TasksMax=32
+LimitCORE=1
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
