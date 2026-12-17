@@ -62,6 +62,129 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 
 发布前必须在 Ubuntu 18.04 amd64 执行 `make -C native/receiver receiver`；没有真实 receiver 二进制时，发布脚本会拒绝生成资产。
 
+## 添加方法（mgu-store）
+
+使用者在 mgu-store 添加来源：
+
+```text
+zhangwk/idrive7-mgu-sideview-dual
+```
+
+来源类型必须选择 **Releases**，不要选择 Branch/Tags。本项目不使用 Branch/Tags 布局，仓库根目录没有 `mgu-repo.json`；应用目录来自 Release `catalog` 中的 `catalog.json`。
+
+当前仓库是 public，正常添加源不需要 GitHub token。如果以后改成 private，token 只能保存在 mgu-store 的运行环境中，不要写入仓库、日志、回答或提交信息。
+
+mgu-store 需要读取当前 Release：
+
+- Release tag：`catalog`
+- Release name：`catalog`
+- 资产：`catalog.json`
+- 资产：`sideview-dual@0.1.0.tgz`
+- 资产：`sideview_dual@0.1.0.tgz`
+
+添加源后，在商店安装 `sideview_dual`（显示名 Side View Dual）。`catalog.json` 中 `sideview_dual` 依赖工具 `sideview-dual`，所以 mgu-store 会先安装工具，再安装应用。工具包含 receiver、bridge helper 和 systemd units；应用包含 OAP 程序和 ID7 HMI 资源。
+
+本应用声明 `mguHmi: ["ID7"]`，只适用于 iDrive 7 MGU + 原厂 360° 全景影像，不要安装到 ID8。
+
+如果添加源后看不到应用，按下面顺序检查：
+
+1. 来源类型是否为 **Releases**，不是 Branch/Tags。
+2. 仓库地址是否为 `zhangwk/idrive7-mgu-sideview-dual`。
+3. Release `catalog` 是否存在且未设为 draft/prerelease。
+4. Release 中是否有 `catalog.json` 和两个 tgz 资产。
+5. mgu-store 是否已刷新源索引。
+
+## 使用说明
+
+### 1. 使用前
+
+- 安装、设置和实车验收应在停车或有人协助时进行，不要一边驾驶一边操作。
+- 只用于 iDrive 7 MGU + 原厂 360° 全景影像车辆。
+- 部署前必须停用或卸载 Turn View / turnview / turn-view，并确认没有相关进程：
+
+```sh
+ps -ef | grep -i '[t]urn[-_ ]*view'
+```
+
+该命令应没有输出；如果有输出，先停止对应服务或应用。
+
+- 不要卸载 `mgu-render` 或 `cluster-render`；它们是与原厂显示共用的公共服务。
+- 原厂 360° 全景影像、泊车辅助和倒车始终优先。原厂功能占用时，本应用会隐藏并释放资源；退出原厂功能后，如果转向灯仍有效，会自动恢复。
+
+### 2. 打开应用和设置
+
+在 OAP 应用列表打开 `sideview_dual`（Side View Dual）。设置页可以独立开关：
+
+- **车机屏：开 / 车机屏：关**
+- **仪表屏：开 / 仪表屏：关**
+
+默认两块屏都开启。修改后保存即可生效，休眠唤醒后配置仍会保留。配置保存在目标机的：
+
+```text
+/var/opt/sideview-dual/data/
+```
+
+当前版本不提供手动选择左视或右视；左右由转向灯状态自动决定。也不支持把某一个方向单独指定到某一块屏；只支持每块屏独立开关。
+
+### 3. 日常显示规则
+
+- 左转向灯开启时显示左侧视图，状态提示为 `左转向：左侧视图`。
+- 右转向灯开启时显示右侧视图，状态提示为 `右转向：右侧视图`。
+- 两块屏都开启时，同一方向会同步显示在车机屏和仪表屏。
+- 只开仪表屏时，车机屏没有覆盖层。
+- 只开车机屏时，仪表屏没有侧视画面。
+- 转向灯关闭后约 900 ms 隐藏画面。
+- 双闪开启时立即隐藏画面，摄像头回到 `DR_STANDBY`，双闪持续期间不会重新显示。
+- 车机屏悬浮层不拦截触摸、不抢焦点；触摸和焦点仍由当前底层页面接收。
+- 仪表屏画面固定在安全矩形内，不遮挡速度、挡位、告警灯和导航引导。
+
+### 4. 车机屏布局
+
+车机屏默认几何参数：
+
+```text
+x = 640, y = 432, w = 640, h = 240, radius = 16
+```
+
+车机屏可在设置中调整位置、宽度和圆角：
+
+- 屏幕基准为 `1920x720`。
+- 宽度范围 `320..1920`。
+- 高度按 `1088:408` 比例自动计算，不需要手动填。
+- 圆角范围 `0..32`。
+- x/y 会自动限制在屏幕范围内。
+
+仪表屏几何在当前实现中固定，设置页只提供仪表屏开关；不要把仪表屏位置写成可配置项。
+
+### 5. 状态和错误提示
+
+| 设置页提示 | 含义 | 处理 |
+| --- | --- | --- |
+| `Turn View 冲突，请停用 Turn View` | Turn View 仍在运行或仍占用摄像头会话 | 停止 Turn View 后重新打开应用或等待状态恢复 |
+| `车机屏不可用` | `mgu-render` socket 不可用 | 检查 `mgu-render` 是否正常；不要卸载该服务 |
+| `仪表屏不可用` | `cluster-render` socket 不可用 | 检查 `cluster-render` 是否正常；不要卸载该服务 |
+| `仪表屏无可用视频槽位` | `cluster-render` 两个 video buffer 已满 | 关闭占用仪表视频层的其他应用后再试 |
+| `视频帧已过期` | ring 中的 sequence 超过 500 ms 未更新 | 检查 receiver、AVB 流和相关系统服务 |
+
+### 6. 安装后检查
+
+安装后应看到这些运行资源：
+
+```text
+/run/sideview-dual/control.sock
+/run/sideview-dual/ctl.sock
+/dev/shm/mgu-video-sideview-dual
+```
+
+对应 systemd 单元：
+
+```text
+sideview-dual-receiver.socket
+sideview-dual-receiver.service
+```
+
+同一时间只允许一个 sideview-dual 实例使用这些资源。升级或排错前，应先停止旧进程并清理残留 shm。详细部署、健康检查、日志诊断和回滚步骤见 `docs/deployment.md`；完整实车验收清单见 `docs/vehicle-acceptance.md`。
+
 ## 测试
 
 在仓库根目录执行：
