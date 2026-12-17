@@ -1,8 +1,7 @@
-.DS_Store
-*.log
-*.swp
-.env
 node_modules/
-dist/
 build/
-__pycache__/
+out/
+*.log
+.DS_Store
+app/package/data/
+coverage/

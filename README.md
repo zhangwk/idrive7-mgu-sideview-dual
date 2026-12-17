@@ -1,0 +1,32 @@
+# Side View Dual
+
+Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧视摄像头应用，根据转向灯自动切换左/右视角，并允许仪表屏和车机屏独立开关显示。
+
+## 平台
+
+- iDrive 7 MGU，原厂 360° 全景影像。
+- Node.js >=8.7.0，用于 OAP 应用和 bridge helper。
+- C++14 原生 receiver，目标 ABI 为 Ubuntu 18.04 amd64、GCC 7.5、glibc 2.27。
+
+## 组件
+
+- `app/package/`：OAP 应用，负责设置页、状态显示、转向灯状态机、摄像头会话和原厂优先级。
+- `native/receiver/`：AVB 接收器，只解码一次并写入 `/dev/shm/mgu-video-sideview-dual` 的 3-slot I420 ring。
+- `bridge/`：显示桥接 helper，通过 `mgu-render` 和 `cluster-render` 分别驱动车机屏与仪表屏。
+
+## 测试
+
+在仓库根目录执行：
+
+    npm test
+    npm run check:node8
+    make -C native/receiver test
+
+## 安全与部署边界
+
+- 不卸载 `mgu-render` 或 `cluster-render`；它们是与原厂显示共用的公共服务。
+- 部署前必须停用或卸载 Turn View，并确认 Turn View 进程不存在。
+- 原厂 360°、泊车辅助和倒车始终拥有更高优先级；占用时本应用隐藏并释放资源。
+- 实车验收必须在停车或有人协助的情况下进行，不单独驾驶操作。
+
+部署、健康检查、日志诊断和回滚步骤见 `docs/deployment.md`；13 项实车验收见 `docs/vehicle-acceptance.md`。
