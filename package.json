@@ -1,6 +1,6 @@
 {
   "name": "sideview-dual",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "license": "MIT",
   "engines": {
@@ -9,6 +9,7 @@
   "scripts": {
     "test": "node tools/run-tests.js",
     "check:node8": "node tools/check-node8.js",
-    "package:release": "node tools/package-release.js"
+    "package:release": "node tools/package-release.js",
+    "make:icon": "node tools/make-icon.js"
   }
 }

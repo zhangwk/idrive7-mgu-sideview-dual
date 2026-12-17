@@ -59,6 +59,7 @@ module.exports = async function run() {
         'rhmiData/uiDescriptions/ID7/uiDescription.json',
         'rhmiData/variantGroups/Common/texts/en_US.json',
         'rhmiData/variantGroups/Common/texts/zh_CN.json',
+        'rhmiData/variantGroups/Common/images/sideview_dual_icon.png',
         'javascript/app.js'
     ];
     required.forEach(function (file) {
@@ -102,6 +103,15 @@ module.exports = async function run() {
     assert.strictEqual(entry.name, 'SIDEDUAL_ENTRY');
     assert.strictEqual(entry.uuid, 'da939832-d6f2-42d4-82b2-1330f9dce687');
     assert.strictEqual(entry.textId, 'SID_SIDEDUAL_TITLE');
+    assert.strictEqual(entry.icon, 'sideview_dual_icon.png');
+    assert.strictEqual(application.application.variantGroups[0].resourcesPath,
+        './variantGroups/Common/images');
+    const icon = fs.readFileSync(path.join(PACKAGE,
+        'rhmiData/variantGroups/Common/images/sideview_dual_icon.png'));
+    assert.strictEqual(icon.slice(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.strictEqual(icon.readUInt32BE(16), 140);
+    assert.strictEqual(icon.readUInt32BE(20), 140);
+    assert.strictEqual(icon[25], 6);
 
     const permissions = readJson('permissions.json');
     assert.strictEqual(permissions.masterAccessTable.length, 15);

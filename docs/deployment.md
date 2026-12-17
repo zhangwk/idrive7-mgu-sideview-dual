@@ -164,8 +164,8 @@ rm -f /dev/shm/mgu-video-sideview-dual
 
 通过 mgu-store 安装时，来源为 `zhangwk/idrive7-mgu-sideview-dual` 的 GitHub **Releases**，不是 Branch/Tags。Release 标签和名称必须为 `catalog`，资产为：
 
-- `sideview-dual-tool@0.1.1.tgz`：receiver、bridge helper、systemd units 和许可证。
-- `sideview_dual@0.1.1.tgz`：扁平 OAP 应用包。
+- `sideview-dual-tool@0.1.2.tgz`：receiver、bridge helper、systemd units 和许可证。
+- `sideview_dual@0.1.2.tgz`：扁平 OAP 应用包。
 - `catalog.json`：最后上传，供 mgu-store 读取组件清单。
 
 catalog 中应用 `sideview_dual` 通过 `requires` 依赖工具 `sideview-dual-tool`，因此工具会先安装。公共仓库无需 token；私有仓库只能在 mgu-store 运行环境中配置 token，不得写入仓库或日志。生成与校验步骤见 `docs/PUBLISHING.md`。

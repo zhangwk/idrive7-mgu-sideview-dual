@@ -97,6 +97,23 @@ function createHarness(options) {
         order.push('app.unregisterHmiVisible');
         return Promise.resolve();
     };
+    const sdkEntryUuid = appModule.loadEntryUuids()[0];
+    const sdkEntry = {
+        getDescription: function () {
+            return { uuid: sdkEntryUuid, name: 'SIDEDUAL_ENTRY' };
+        },
+        init: function () {
+            order.push('entry.init');
+            return Promise.resolve();
+        },
+        setAvailability: function (value) {
+            order.push('entry.setAvailability:' + value);
+            return Promise.resolve();
+        }
+    };
+    app.getEntryPoints = function () {
+        return [sdkEntry];
+    };
     app.getLastExecutedEntryPointUuid = function () {
         return lastEntry;
     };
@@ -217,7 +234,9 @@ module.exports = async function run() {
         'createHmiText',
         'createUi',
         'runtime.attachUi',
+        'entry.init',
         'rhmi.mapEntryState:' + entryUuid,
+        'entry.setAvailability:ENABLED',
         'runtime.start',
         'app.initialized',
         'main.updateResources',

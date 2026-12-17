@@ -178,16 +178,66 @@ function createStartApp(options) {
         const mapped = {};
         let opening = null;
 
+        function findSdkEntry(uuid) {
+            if (!app || typeof app.getEntryPoints !== 'function') return null;
+            let entries = [];
+            try {
+                entries = app.getEntryPoints() || [];
+            } catch (err) {
+                log('warn', 'get entry points failed: ' +
+                    (err && err.message ? err.message : err));
+                return null;
+            }
+            for (let i = 0; i < entries.length; i += 1) {
+                const entry = entries[i];
+                let description = null;
+                try {
+                    description = entry && typeof entry.getDescription === 'function' ?
+                        entry.getDescription() : (entry && entry.description);
+                } catch (err) {
+                    log('warn', 'entry description failed: ' +
+                        (err && err.message ? err.message : err));
+                }
+                if (description && description.uuid === uuid) return entry;
+            }
+            return null;
+        }
+
+        function initSdkEntry(entry) {
+            if (!entry || typeof entry.init !== 'function') return Promise.resolve();
+            return Promise.resolve().then(function () {
+                return entry.init();
+            }).catch(function (err) {
+                log('warn', 'entry init failed: ' +
+                    (err && err.message ? err.message : err));
+            });
+        }
+
+        function enableSdkEntry(entry) {
+            if (!entry || typeof entry.setAvailability !== 'function') return Promise.resolve();
+            return Promise.resolve().then(function () {
+                return entry.setAvailability('ENABLED');
+            }).catch(function (err) {
+                log('warn', 'entry enable failed: ' +
+                    (err && err.message ? err.message : err));
+            });
+        }
+
         function mapEntry(uuid) {
             if (!uuid || !mainState || !rhmi || typeof rhmi.mapEntryState !== 'function') {
                 return Promise.resolve();
             }
             if (mapped[uuid]) return Promise.resolve();
-            return Promise.resolve(rhmi.mapEntryState(uuid, mainState)).then(function () {
-                mapped[uuid] = true;
+            const sdkEntry = findSdkEntry(uuid);
+            return initSdkEntry(sdkEntry).then(function () {
+                return Promise.resolve(rhmi.mapEntryState(uuid, mainState));
             }).catch(function (err) {
                 log('warn', 'map entry failed for ' + uuid + ': ' +
                     (err && err.message ? err.message : err));
+            }).then(function () {
+                return enableSdkEntry(sdkEntry);
+            }).then(function () {
+                mapped[uuid] = true;
             });
         }
 

@@ -74,8 +74,8 @@ module.exports = async function run() {
         'make -C native/receiver receiver',
         'npm run package:release',
         'catalog.json',
-        'sideview-dual-tool@0.1.1.tgz',
-        'sideview_dual@0.1.1.tgz',
+        'sideview-dual-tool@0.1.2.tgz',
+        'sideview_dual@0.1.2.tgz',
         '公共仓库无需 token'
     ].forEach(function (value) {
         has(publishing, value, 'publishing guide');
