@@ -52,6 +52,14 @@ npm run package:release
 - 上传 `dist/sideview_dual@0.1.2.tgz`。
 - 最后上传 `dist/catalog.json`。
 
+也可以在本机生成 `dist/` 后直接替换 Release 资产：
+
+```sh
+python3 tools/upload-release.py
+```
+
+脚本从 `GITHUB_TOKEN` 或 `GH_TOKEN` 读取 token；未设置时不回显地提示输入。它只会删除 `catalog` Release 中当前目录声明的资产和旧 `.tgz`，然后按工具包、应用包、`catalog.json` 的顺序上传，不在终端或文件里保存 token。
+
 不要创建 `v0.1.2` 或 `0.1.2` 之类的版本 Release 来代替 `catalog`。mgu-store 读取的是 `catalog` Release 里的 `catalog.json`；只有 catalog 中没有该文件时才会扫描 Release assets 中的 `<id>@<x.y.z>.tgz`。
 
 `catalog.json` 中的下载地址固定为：
