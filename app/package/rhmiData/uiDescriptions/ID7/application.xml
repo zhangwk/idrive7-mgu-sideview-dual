@@ -1,0 +1,66 @@
+<?xml version='1.0' encoding='utf-8'?>
+<application>
+    <container id="1" type="state" name="MAIN" widget="LT_State_Laptimer">
+        <layoutGroup id="8" name="List">
+            <property id="3" value="1" />
+            <component id="2" type="label" widget="LT_Label_1Row">
+                <property id="2" value="1" />
+                <property id="3" value="0" />
+            </component>
+        </layoutGroup>
+        <layoutGroup id="9" name="Bar">
+            <property id="3" value="1" />
+            <component id="5" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="6" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="13" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="14" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="15" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="16" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="17" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="18" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="19" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="20" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="21" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+            <component id="22" type="button" widget="LT_Button_1Row_Laptimer">
+                <property id="2" value="1" />
+                <property id="3" value="3" />
+            </component>
+        </layoutGroup>
+        <layoutGroup id="10" name="Titlebar">
+            <component id="7" type="title" />
+        </layoutGroup>
+    </container>
+</application>

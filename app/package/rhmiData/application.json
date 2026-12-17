@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "1.3.0",
+  "application": {
+    "uuid": "79443fa3-f8e5-4715-b0ab-ff33e72f8ca3",
+    "type": "OnlineApp",
+    "name": "sideview_dual",
+    "vendor": "sideview-dual",
+    "version": "0.1.0",
+    "defaultLanguage": "en_US",
+    "stringBundleUuid": "c97c5baa-ecae-4863-957e-4727a0d09f31",
+    "resourceBundleUuid": "4d8912af-65d8-43d9-a9e4-4d00d09ba751",
+    "entryPoints": [
+      {
+        "name": "SIDEDUAL_ENTRY",
+        "uuid": "da939832-d6f2-42d4-82b2-1330f9dce687",
+        "textId": "SID_SIDEDUAL_TITLE",
+        "insertionStateId": 20974,
+        "insertionFocusId": 2,
+        "insertionMode": "INSERT_BELOW",
+        "insertionOrder": 0,
+        "insertionPriority": 0,
+        "previewType": "NONE",
+        "bookmarkable": true,
+        "private": false,
+        "appearance": "DEFAULT",
+        "isGroupHeader": false,
+        "insertionGroup": 0
+      }
+    ],
+    "uiDescriptions": [
+      {
+        "applicationFilePath": "./uiDescriptions/ID7/application.xml",
+        "uiDescriptionFilePath": "./uiDescriptions/ID7/uiDescription.json",
+        "hmi": [
+          "ID7"
+        ]
+      }
+    ],
+    "variantGroups": [
+      {
+        "stringsPath": "./variantGroups/Common/texts",
+        "hmi": [
+          "ID7"
+        ],
+        "brands": [
+          "BMW"
+        ]
+      }
+    ]
+  }
+}

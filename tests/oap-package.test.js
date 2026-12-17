@@ -1,0 +1,160 @@
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const PACKAGE = path.join(ROOT, 'app', 'package');
+
+function readJson(relative) {
+    return JSON.parse(fs.readFileSync(path.join(PACKAGE, relative), 'utf8'));
+}
+
+function readText(relative) {
+    return fs.readFileSync(path.join(PACKAGE, relative), 'utf8');
+}
+
+function staticSids() {
+    return [
+        'SID_SIDEDUAL_TITLE',
+        'SID_SIDEDUAL_MAIN_TITLE',
+        'SID_SIDEDUAL_STATUS',
+        'SID_SIDEDUAL_BTN_MGU',
+        'SID_SIDEDUAL_BTN_CLUSTER',
+        'SID_SIDEDUAL_BTN_WIDTH_MINUS',
+        'SID_SIDEDUAL_BTN_WIDTH_PLUS',
+        'SID_SIDEDUAL_BTN_X_MINUS',
+        'SID_SIDEDUAL_BTN_X_PLUS',
+        'SID_SIDEDUAL_BTN_Y_MINUS',
+        'SID_SIDEDUAL_BTN_Y_PLUS',
+        'SID_SIDEDUAL_BTN_RADIUS_MINUS',
+        'SID_SIDEDUAL_BTN_RADIUS_PLUS',
+        'SID_SIDEDUAL_BTN_SAVE',
+        'SID_SIDEDUAL_BTN_RESET'
+    ];
+}
+
+function stateSids() {
+    return [
+        'SID_SIDEDUAL_STATE_TURNVIEW_CONFLICT',
+        'SID_SIDEDUAL_STATE_MGU_UNAVAILABLE',
+        'SID_SIDEDUAL_STATE_CLUSTER_UNAVAILABLE',
+        'SID_SIDEDUAL_STATE_CLUSTER_NO_SLOT',
+        'SID_SIDEDUAL_STATE_FRAME_STALE',
+        'SID_SIDEDUAL_STATE_WARMING',
+        'SID_SIDEDUAL_STATE_HAZARD',
+        'SID_SIDEDUAL_STATE_LEFT',
+        'SID_SIDEDUAL_STATE_RIGHT',
+        'SID_SIDEDUAL_STATE_OFF'
+    ];
+}
+
+module.exports = async function run() {
+    const required = [
+        'package.json',
+        'manifest.json',
+        'permissions.json',
+        'rhmiData/application.json',
+        'rhmiData/uiDescriptions/ID7/application.xml',
+        'rhmiData/uiDescriptions/ID7/uiDescription.json',
+        'rhmiData/variantGroups/Common/texts/en_US.json',
+        'rhmiData/variantGroups/Common/texts/zh_CN.json',
+        'javascript/app.js'
+    ];
+    required.forEach(function (file) {
+        assert.strictEqual(fs.existsSync(path.join(PACKAGE, file)), true, 'missing ' + file);
+    });
+
+    const pkg = readJson('package.json');
+    assert.strictEqual(pkg.name, 'sideview_dual');
+    assert.strictEqual(pkg.main, 'javascript/app.js');
+    assert.strictEqual(pkg.license, 'MIT');
+    assert.strictEqual(pkg.engines.node, '>=8.7.0');
+
+    const manifest = readJson('manifest.json');
+    const manifestText = JSON.stringify(manifest);
+    assert.strictEqual(manifestText.indexOf('Vehicle2'), -1);
+    assert.strictEqual(manifestText.indexOf('cameraProxyState'), -1);
+    assert.strictEqual(manifestText.indexOf('streamInfo'), -1);
+    const icam = manifest.proxies['de.bmw.infotainment.video.cameraproxy.ICAM2Proxy'];
+    assert.ok(icam);
+    assert.strictEqual(icam.instances, '1');
+    assert.strictEqual(icam.attributes.currentState, 'rs');
+    assert.strictEqual(icam.methods.indexOf('clientAttach') >= 0, true);
+    assert.strictEqual(icam.methods.indexOf('changeState') >= 0, true);
+    assert.strictEqual(icam.methods.indexOf('clientDetach') >= 0, true);
+    const light = manifest.proxies['de.bmw.body.Light'];
+    assert.ok(light);
+    assert.strictEqual(light.instances, '1');
+    assert.strictEqual(light.attributes.StatusFunctionsIndicators, 's');
+    assert.strictEqual(light.attributes.StatusFunctionsIndicators2, 's');
+
+    const application = readJson('rhmiData/application.json');
+    assert.strictEqual(application.application.uuid, '79443fa3-f8e5-4715-b0ab-ff33e72f8ca3');
+    assert.strictEqual(application.application.name, 'sideview_dual');
+    assert.strictEqual(application.application.defaultLanguage, 'en_US');
+    assert.strictEqual(application.application.stringBundleUuid, 'c97c5baa-ecae-4863-957e-4727a0d09f31');
+    assert.strictEqual(application.application.resourceBundleUuid, '4d8912af-65d8-43d9-a9e4-4d00d09ba751');
+    assert.strictEqual(application.application.entryPoints.length, 1);
+    const entry = application.application.entryPoints[0];
+    assert.strictEqual(entry.name, 'SIDEDUAL_ENTRY');
+    assert.strictEqual(entry.uuid, 'da939832-d6f2-42d4-82b2-1330f9dce687');
+    assert.strictEqual(entry.textId, 'SID_SIDEDUAL_TITLE');
+
+    const permissions = readJson('permissions.json');
+    assert.strictEqual(permissions.masterAccessTable.length, 15);
+    assert.strictEqual(permissions.masterRegistrationTable.length, 1);
+    ['mediatorAccessTable', 'ownerAccessTable', 'mediatorRegistrationTable',
+        'ownerRegistrationTable', 'domainRoleTable'].forEach(function (key) {
+        assert.deepStrictEqual(permissions[key], []);
+    });
+
+    const xml = readText('rhmiData/uiDescriptions/ID7/application.xml');
+    assert.ok(xml.indexOf('id="1"') >= 0);
+    assert.ok(xml.indexOf('name="MAIN"') >= 0);
+    [2, 5, 6, 7, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].forEach(function (id) {
+        assert.ok(xml.indexOf('id="' + id + '"') >= 0, 'missing xml component ' + id);
+    });
+
+    const ui = readJson('rhmiData/uiDescriptions/ID7/uiDescription.json');
+    const main = ui.containers['1'];
+    assert.strictEqual(main.name, 'MAIN');
+    const components = main.components;
+    const expectedNames = {
+        '2': 'MAIN_STATUS',
+        '7': 'MAIN_TITLE',
+        '5': 'BTN_MGU',
+        '6': 'BTN_CLUSTER',
+        '13': 'BTN_WIDTH_MINUS',
+        '14': 'BTN_WIDTH_PLUS',
+        '15': 'BTN_X_MINUS',
+        '16': 'BTN_X_PLUS',
+        '17': 'BTN_Y_MINUS',
+        '18': 'BTN_Y_PLUS',
+        '19': 'BTN_RADIUS_MINUS',
+        '20': 'BTN_RADIUS_PLUS',
+        '21': 'BTN_SAVE',
+        '22': 'BTN_RESET'
+    };
+    Object.keys(expectedNames).forEach(function (id) {
+        assert.ok(components[id], 'missing component ' + id);
+        assert.strictEqual(components[id].name, expectedNames[id]);
+    });
+
+    const staticIds = staticSids();
+    const stateIds = stateSids();
+    ['en_US.json', 'zh_CN.json'].forEach(function (name) {
+        const strings = readJson('rhmiData/variantGroups/Common/texts/' + name);
+        staticIds.concat(stateIds).forEach(function (sid) {
+            assert.strictEqual(typeof strings[sid], 'string', name + ' missing ' + sid);
+            assert.ok(strings[sid].length > 0, name + ' empty ' + sid);
+        });
+        const dynamic = Object.keys(strings).filter(function (key) {
+            return /^SID_CN_DYNAMIC_\d{4}$/.test(key);
+        });
+        assert.strictEqual(dynamic.length, 256, name + ' must have 256 dynamic slots');
+        assert.strictEqual(strings.SID_CN_DYNAMIC_0000, '');
+        assert.strictEqual(strings.SID_CN_DYNAMIC_0255, '');
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(strings, 'SID_CN_DYNAMIC_0256'), false);
+    });
+};
