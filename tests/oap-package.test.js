@@ -71,6 +71,7 @@ module.exports = async function run() {
     assert.strictEqual(pkg.license, 'MIT');
     assert.strictEqual(pkg.engines.node, '>=8.7.0');
     assert.deepStrictEqual(pkg.mguHmi, ['ID7']);
+    assert.strictEqual(pkg.oapAppSettings.loggingId, 'SDVL');
 
     const manifest = readJson('manifest.json');
     const manifestText = JSON.stringify(manifest);

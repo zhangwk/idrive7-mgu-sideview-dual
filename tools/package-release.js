@@ -12,6 +12,7 @@ const RELEASE_BASE = 'https://github.com/zhangwk/idrive7-mgu-sideview-dual/relea
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const MGU_HMI = ['ID7'];
 const TOOL_ID = 'sideview-dual-tool';
+const LOGGING_ID_RE = /^[A-Z]{4}$/;
 const TOOL_PASS_THROUGH = [
     'mguHmi',
     'mguProvides',
@@ -182,6 +183,10 @@ function validateVersions(root) {
     });
     if (!Array.isArray(appPkg.mguHmi) || appPkg.mguHmi.join(',') !== MGU_HMI.join(',')) {
         throw new Error('app/package/package.json must declare mguHmi: ["ID7"]');
+    }
+    const loggingId = appPkg.oapAppSettings && appPkg.oapAppSettings.loggingId;
+    if (!LOGGING_ID_RE.test(loggingId || '')) {
+        throw new Error('app/package/package.json loggingId must be four uppercase letters');
     }
     return {
         version: values[0],

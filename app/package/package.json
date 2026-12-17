@@ -1,6 +1,6 @@
 {
   "name": "sideview_dual",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Side View Dual: 原厂 360° 车型的左右侧视双屏显示应用",
   "main": "javascript/app.js",
   "private": false,
@@ -16,7 +16,7 @@
     "priority": "PRIO_LOW",
     "visibility": "FOREGROUND",
     "latencyClass": "FOREGROUND",
-    "loggingId": "SIDEDUAL",
+    "loggingId": "SDVL",
     "userLoginRequired": false,
     "backgroundPriority": 200,
     "someipManifest": "manifest.json"

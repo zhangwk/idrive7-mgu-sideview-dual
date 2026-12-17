@@ -36,8 +36,8 @@ npm run package:release
 
 输出到 `dist/`：
 
-- `sideview-dual-tool@0.1.0.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
-- `sideview_dual@0.1.0.tgz`：扁平 OAP 应用包，`package.json` 位于 tgz 根目录。
+- `sideview-dual-tool@0.1.1.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
+- `sideview_dual@0.1.1.tgz`：扁平 OAP 应用包，`package.json` 位于 tgz 根目录。
 - `catalog.json`：schema 2 目录，声明两个组件、版本、sha256、size 和下载 URL。
 
 打包是确定性的：成员按名称排序、固定 owner 和 mtime、gzip OS 字节为 Unix。重复运行会得到相同字节。
@@ -48,11 +48,11 @@ npm run package:release
 
 - 标签必须是 `catalog`。
 - Release 名称也建议为 `catalog`。
-- 上传 `dist/sideview-dual-tool@0.1.0.tgz`。
-- 上传 `dist/sideview_dual@0.1.0.tgz`。
+- 上传 `dist/sideview-dual-tool@0.1.1.tgz`。
+- 上传 `dist/sideview_dual@0.1.1.tgz`。
 - 最后上传 `dist/catalog.json`。
 
-不要创建 `v0.1.0` 或 `0.1.0` 之类的版本 Release 来代替 `catalog`。mgu-store 读取的是 `catalog` Release 里的 `catalog.json`；只有 catalog 中没有该文件时才会扫描 Release assets 中的 `<id>@<x.y.z>.tgz`。
+不要创建 `v0.1.1` 或 `0.1.1` 之类的版本 Release 来代替 `catalog`。mgu-store 读取的是 `catalog` Release 里的 `catalog.json`；只有 catalog 中没有该文件时才会扫描 Release assets 中的 `<id>@<x.y.z>.tgz`。
 
 `catalog.json` 中的下载地址固定为：
 
@@ -81,7 +81,7 @@ catalog 中 `sideview_dual` 应用声明：
 ```json
 {
   "requires": {
-    "sideview-dual-tool": "0.1.0"
+    "sideview-dual-tool": "0.1.1"
   }
 }
 ```

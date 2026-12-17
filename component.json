@@ -1,7 +1,7 @@
 {
   "id": "sideview-dual-tool",
   "kind": "tool",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "title": "Side View Dual Receiver",
   "description": "Side View Dual receiver, bridge and systemd units",
   "license": "MIT",
