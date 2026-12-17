@@ -262,7 +262,7 @@ async function testReconnectWaitsForFreshFrame(tmpDir) {
     await waitFor(function () {
         return messagesOf(server.state, 1, function (m) {
             return m.type === clusterClient.TYPES.FRAME;
-        }).length === 1;
+        }).length === 1 && jsonOf(server.state, 1, 'set').length === 3;
     }, 1000);
     const frame = messagesOf(server.state, 1, function (m) {
         return m.type === clusterClient.TYPES.FRAME;
