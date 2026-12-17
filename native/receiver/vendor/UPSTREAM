@@ -1,0 +1,49 @@
+Upstream package: bimmerhub-cam34 0.2.1
+Upstream commit: b4bc5ec3a774ca8c696b4dd06feb6cf24d502859
+Archive: https://github.com/TCSF-MGU/app/releases/download/catalog/bimmerhub-cam34-0.2.1-source.tar.gz
+
+Imported files:
+- vendor/woc/src/video_producer.cpp
+- vendor/woc/src/freeze_watch.cpp
+- vendor/woc/src/h264_source.cpp
+- vendor/woc/src/udp_source.cpp
+- vendor/woc/src/avb_source.cpp
+- vendor/woc/src/framing_probe.cpp
+- vendor/woc/src/rtp_h264.cpp
+- vendor/woc/src/sps_info.cpp
+- vendor/woc/src/decoder_msdk.cpp
+- vendor/woc/src/nal_reader.cpp
+- vendor/woc/src/stream_health.cpp
+- vendor/woc/src/video_producer.h
+- vendor/woc/src/avb_source.h
+- vendor/woc/src/backlog.h
+- vendor/woc/src/decoder_msdk.h
+- vendor/woc/src/frame_timing.h
+- vendor/woc/src/framing_probe.h
+- vendor/woc/src/freeze_watch.h
+- vendor/woc/src/gap_settler.h
+- vendor/woc/src/h264_source.h
+- vendor/woc/src/keyframe_wait.h
+- vendor/woc/src/packet_queue.h
+- vendor/woc/src/picture_pace.h
+- vendor/woc/src/rtp_h264.h
+- vendor/woc/src/sps_info.h
+- vendor/woc/src/stream_health.h
+- vendor/woc/src/udp_source.h
+- vendor/woc/src/bit_reader.h
+- vendor/woc/src/source_crop.h
+- vendor/woc/src/nal_reader.h
+- vendor/woc/LICENSE
+- vendor/cr/kit/yuv_atlas.h
+- vendor/cr/kit/yuv_atlas.cpp
+- vendor/cr/kit/frame_clock.h
+- vendor/cr/src/log.h
+- vendor/cr/src/log.cpp
+- vendor/cr/LICENSE
+- vendor/cr/LICENSES/MPL-2.0.txt
+- COPYING
+
+Exclusions and mapping:
+- 未导入 `cid_main.cpp`；`vendor/cr` 只导入 `kit/yuv_atlas.*`、`kit/frame_clock.h`、`src/log.*` 及其许可证。
+- The upstream archive has no NOTICE file; no upstream NOTICE is created.
+- TCsF application, helper, BMW SDK, and runtime libraries are not imported.
