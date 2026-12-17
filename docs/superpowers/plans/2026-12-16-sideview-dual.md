@@ -13814,7 +13814,7 @@ module.exports = async function run() {
 - [ ] **Step 2: 运行测试确认失败**
 
 Run: `npm test`
-Expected: FAIL，提示 `missing /Users/10moons/dodex/idrive7-apps/docs/deployment.md` 或 `missing docs/deployment.md`。
+Expected: FAIL，提示 `missing docs/deployment.md`。
 
 - [ ] **Step 3: 写部署与实车验收运行手册**
 
