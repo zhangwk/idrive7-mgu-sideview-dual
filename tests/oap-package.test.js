@@ -70,6 +70,7 @@ module.exports = async function run() {
     assert.strictEqual(pkg.main, 'javascript/app.js');
     assert.strictEqual(pkg.license, 'MIT');
     assert.strictEqual(pkg.engines.node, '>=8.7.0');
+    assert.deepStrictEqual(pkg.mguHmi, ['ID7']);
 
     const manifest = readJson('manifest.json');
     const manifestText = JSON.stringify(manifest);

@@ -14,6 +14,12 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 - `native/receiver/`：AVB 接收器，只解码一次并写入 `/dev/shm/mgu-video-sideview-dual` 的 3-slot I420 ring。
 - `bridge/`：显示桥接 helper，通过 `mgu-render` 和 `cluster-render` 分别驱动车机屏与仪表屏。
 
+## 发布到 mgu-store
+
+发布包由 `npm run package:release` 生成到 `dist/`。mgu-store 来源类型必须选择 **Releases**，并在 GitHub 创建标签和名称均为 `catalog` 的 Release，上传两个 tgz 和 `catalog.json`。完整步骤见 `docs/PUBLISHING.md`。
+
+发布前必须在 Ubuntu 18.04 amd64 执行 `make -C native/receiver receiver`；没有真实 receiver 二进制时，发布脚本会拒绝生成资产。
+
 ## 测试
 
 在仓库根目录执行：

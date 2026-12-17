@@ -14,6 +14,12 @@ const WAIT_MS = 100;
 
 let oapSdk = null;
 try { oapSdk = require('oap-sdk'); } catch (err) { oapSdk = null; }
+let oapSomeipBuilders = null;
+try {
+    oapSomeipBuilders = require('oap-sdk/src/someip/someipBuilders');
+} catch (err) {
+    oapSomeipBuilders = null;
+}
 
 function noopLogger() {
     return {
@@ -263,12 +269,29 @@ function createStartApp(options) {
             return waitForHmi();
         }).then(function (rhmi) {
             if (!rhmi) log('error', 'HMI application unavailable after wait');
-            runtime = runtimeFactory(Object.assign({}, opts.runtimeOptions || {}, {
+            const runtimeOptions = Object.assign({}, opts.runtimeOptions || {}, {
                 env: opts.env,
                 paths: opts.paths,
                 configDirs: opts.configDirs,
                 logger: logger
-            }));
+            });
+            if (typeof runtimeOptions.oapSdk === 'undefined' && sdk) {
+                runtimeOptions.oapSdk = sdk;
+            }
+            if (typeof runtimeOptions.someipBuilders === 'undefined') {
+                if (typeof opts.someipBuilders !== 'undefined') {
+                    runtimeOptions.someipBuilders = opts.someipBuilders;
+                } else if (oapSomeipBuilders) {
+                    runtimeOptions.someipBuilders = oapSomeipBuilders;
+                }
+            }
+            if (typeof runtimeOptions.someip === 'undefined' && typeof opts.someip !== 'undefined') {
+                runtimeOptions.someip = opts.someip;
+            }
+            if (typeof runtimeOptions.app === 'undefined' && app) {
+                runtimeOptions.app = app;
+            }
+            runtime = runtimeFactory(runtimeOptions);
             return wireHmi(rhmi).then(function (wired) {
                 return Promise.resolve(runtime.start()).then(function () {
                     if (app && typeof app.initialized === 'function') return app.initialized();

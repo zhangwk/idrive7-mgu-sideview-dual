@@ -1,22 +1,21 @@
 'use strict';
 
-const fsDefault = require('fs');
 const path = require('path');
 
 let defaultOapSdk = null;
 try { defaultOapSdk = require('oap-sdk'); } catch (err) { defaultOapSdk = null; }
-let defaultSomeip = null;
-try { defaultSomeip = require('someip'); } catch (err) { defaultSomeip = null; }
+let defaultSomeipBuilders = null;
+try {
+    defaultSomeipBuilders = require('oap-sdk/src/someip/someipBuilders');
+} catch (err) {
+    defaultSomeipBuilders = null;
+}
 
 const ICAM_INTERFACE = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
 const LIGHT_INTERFACE = 'de.bmw.body.Light';
 const ICAM_INSTANCE = '1';
 const LIGHT_INSTANCE = '1';
 const APP_ROOT = path.resolve(__dirname, '..', '..', '..');
-const DEFAULT_CONFIG_DIRS = [
-    path.join(APP_ROOT, 'someipInterfaces'),
-    path.resolve(__dirname, '..', '..', 'someipdefs')
-];
 const WIRE_VALUES = {
     CLIENT_INDIRECT: 1,
     DR_ACTIVE: 51,
@@ -34,12 +33,7 @@ function platformError(code, message) {
     return err;
 }
 
-function resolveLogger(options) {
-    if (options.logger) return options.logger;
-    const sdk = options.oapSdk || defaultOapSdk;
-    if (sdk && sdk.logging && typeof sdk.logging.getSDKLogger === 'function') {
-        try { return sdk.logging.getSDKLogger(); } catch (err) { /* fall back to no-op logger */ }
-    }
+function noopLogger() {
     return {
         info: function () {},
         warn: function () {},
@@ -47,24 +41,41 @@ function resolveLogger(options) {
     };
 }
 
-function loadConfig(iface, options) {
-    const opts = options || {};
-    const fs = opts.fs || fsDefault;
-    const dirs = opts.configDirs && opts.configDirs.length ? opts.configDirs : DEFAULT_CONFIG_DIRS;
-    const filename = iface.replace(/\./g, '_') + '.json';
-    let lastError = null;
-    for (let i = 0; i < dirs.length; i += 1) {
-        const full = path.join(dirs[i], filename);
-        try {
-            if (typeof fs.existsSync === 'function' && !fs.existsSync(full)) continue;
-            return JSON.parse(fs.readFileSync(full, 'utf8'));
-        } catch (err) {
-            lastError = err;
-        }
+function resolveLogger(options) {
+    if (options.logger) return options.logger;
+    const sdk = options.oapSdk !== undefined ? options.oapSdk : defaultOapSdk;
+    if (sdk && sdk.logging && typeof sdk.logging.getSDKLogger === 'function') {
+        try { return sdk.logging.getSDKLogger(); } catch (err) { return noopLogger(); }
     }
-    const err = platformError('someip_config_missing', 'no SOME/IP config for ' + iface);
-    err.lastError = lastError && lastError.message ? lastError.message : null;
-    throw err;
+    return noopLogger();
+}
+
+function logWarning(logger, message, err) {
+    if (!logger || typeof logger.warn !== 'function') return;
+    const detail = err && err.message ? err.message : (err ? String(err) : '');
+    try {
+        logger.warn(message + (detail ? ' ' + detail : ''));
+    } catch (ignore) {
+        /* logging must never break the platform adapter */
+    }
+}
+
+function hasTypedBuilder(value) {
+    return !!(value && typeof value.buildAndInitTypedProxy === 'function');
+}
+
+function resolveSomeipBuilders(options) {
+    const opts = options || {};
+    if (hasTypedBuilder(opts.someipBuilders)) return opts.someipBuilders;
+    const sdk = opts.oapSdk !== undefined ? opts.oapSdk : defaultOapSdk;
+    if (sdk && hasTypedBuilder(sdk.someipBuilders)) return sdk.someipBuilders;
+    if (hasTypedBuilder(sdk)) return sdk;
+    if (hasTypedBuilder(defaultSomeipBuilders)) return defaultSomeipBuilders;
+    if (hasTypedBuilder(opts.someip)) return opts.someip;
+    if (opts.someip && hasTypedBuilder(opts.someip.someipBuilders)) {
+        return opts.someip.someipBuilders;
+    }
+    return null;
 }
 
 function createNativeTick(options) {
@@ -89,13 +100,15 @@ function createNativeTick(options) {
     };
 }
 
-function createProxy(someip, cfg, instance, nativeTick) {
+function createProxy(builders, iface, instance, nativeTick) {
     return nativeTick(function () {
-        return Promise.resolve(someip.buildProxy(cfg, String(instance))).then(function (proxy) {
-            if (!proxy || typeof proxy.init !== 'function') {
-                throw platformError('someip_proxy_invalid', 'SOME/IP proxy has no init()');
+        return Promise.resolve().then(function () {
+            return builders.buildAndInitTypedProxy(iface, String(instance), 10000);
+        }).then(function (proxy) {
+            if (!proxy || (typeof proxy !== 'object' && typeof proxy !== 'function')) {
+                throw platformError('someip_proxy_invalid', 'SOME/IP typed proxy is invalid');
             }
-            return Promise.resolve(proxy.init()).then(function () { return proxy; });
+            return proxy;
         });
     });
 }
@@ -105,7 +118,9 @@ function invokeNative(proxy, method, args) {
         return Promise.reject(platformError('someip_not_initialized', 'SOME/IP proxy is not initialized'));
     }
     if (typeof proxy[method] === 'function') {
-        return Promise.resolve().then(function () { return proxy[method](args); });
+        return Promise.resolve().then(function () {
+            return proxy[method](args);
+        });
     }
     if (proxy._someIpProxy && typeof proxy._someIpProxy.callMethod === 'function') {
         return Promise.resolve().then(function () {
@@ -158,15 +173,127 @@ function normalizeCameraState(value) {
     };
 }
 
+function safeUnsubscribe(field, value, logger, label) {
+    return Promise.resolve().then(function () {
+        if (typeof value === 'function') return value();
+        if (field && typeof field.unsubscribe === 'function' &&
+            value !== undefined && value !== null) {
+            return field.unsubscribe(value);
+        }
+        return null;
+    }).catch(function (err) {
+        logWarning(logger, label, err);
+    });
+}
+
+function createFieldSubscription(field, listener, logger, label) {
+    let cancelled = false;
+    let off = null;
+    let hasId = false;
+    let subscriptionId = null;
+    let pending = null;
+
+    if (!field || typeof field.subscribe !== 'function') {
+        return { cancel: function () { return Promise.resolve(); } };
+    }
+
+    let result;
+    try {
+        result = field.subscribe(listener);
+    } catch (err) {
+        logWarning(logger, label, err);
+        return { cancel: function () { return Promise.resolve(); } };
+    }
+
+    if (typeof result === 'function') {
+        off = result;
+    } else if (result && typeof result.then === 'function') {
+        pending = Promise.resolve(result).then(function (value) {
+            pending = null;
+            if (cancelled) return safeUnsubscribe(field, value, logger, label);
+            if (typeof value === 'function') {
+                off = value;
+            } else {
+                subscriptionId = value;
+                hasId = true;
+            }
+            return null;
+        }, function (err) {
+            pending = null;
+            logWarning(logger, label, err);
+            return null;
+        });
+    } else if (result !== undefined && result !== null) {
+        subscriptionId = result;
+        hasId = true;
+    }
+
+    return {
+        cancel: function () {
+            if (cancelled) return pending || Promise.resolve();
+            cancelled = true;
+            if (off) {
+                const fn = off;
+                off = null;
+                return Promise.resolve().then(function () {
+                    return fn();
+                }).catch(function (err) {
+                    logWarning(logger, label, err);
+                });
+            }
+            if (hasId) {
+                const value = subscriptionId;
+                hasId = false;
+                subscriptionId = null;
+                return safeUnsubscribe(field, value, logger, label);
+            }
+            if (pending) return pending;
+            return Promise.resolve();
+        }
+    };
+}
+
 function createLightField(getNative, fieldName, logger) {
+    const log = logger || noopLogger();
     let listeners = [];
-    let subscribed = false;
+    let nativeSubscription = null;
 
     function emit(value) {
         listeners.slice().forEach(function (listener) {
-            try { listener(value); } catch (err) {
-                logger.warn('SOME/IP light listener failed: ' + (err && err.message ? err.message : err));
+            try {
+                listener(value);
+            } catch (err) {
+                logWarning(log, 'SOME/IP light listener failed:', err);
             }
+        });
+    }
+
+    function getField() {
+        const nativeProxy = getNative();
+        if (!nativeProxy) return null;
+        return nativeProxy[fieldName] || null;
+    }
+
+    function ensureNativeSubscription() {
+        if (nativeSubscription) return;
+        const field = getField();
+        if (!field || typeof field.subscribe !== 'function') return;
+        nativeSubscription = createFieldSubscription(
+            field,
+            emit,
+            log,
+            'SOME/IP subscribe failed for ' + fieldName + ':'
+        );
+    }
+
+    function cancelNativeSubscription() {
+        const current = nativeSubscription;
+        nativeSubscription = null;
+        if (!current) return Promise.resolve();
+        return Promise.resolve().then(function () {
+            return current.cancel();
+        }).catch(function (err) {
+            logWarning(log, 'SOME/IP unsubscribe failed for ' + fieldName + ':', err);
         });
     }
 
@@ -174,39 +301,33 @@ function createLightField(getNative, fieldName, logger) {
         subscribe: function (listener) {
             if (typeof listener !== 'function') return function () {};
             listeners.push(listener);
-            const nativeProxy = getNative();
-            if (!subscribed && nativeProxy && typeof nativeProxy.subscribe === 'function') {
-                try {
-                    const result = nativeProxy.subscribe({ name: fieldName, onReceive: emit });
-                    subscribed = true;
-                    if (result && typeof result.catch === 'function') {
-                        result.catch(function (err) {
-                            subscribed = false;
-                            logger.warn('SOME/IP subscribe failed for ' + fieldName + ': ' +
-                                (err && err.message ? err.message : err));
-                        });
-                    }
-                } catch (err) {
-                    logger.warn('SOME/IP subscribe failed for ' + fieldName + ': ' +
-                        (err && err.message ? err.message : err));
-                }
-            }
+            ensureNativeSubscription();
             let active = true;
             return function () {
                 if (!active) return;
                 active = false;
                 const index = listeners.indexOf(listener);
                 if (index >= 0) listeners.splice(index, 1);
+                if (!listeners.length) {
+                    cancelNativeSubscription().catch(function () {});
+                }
             };
         },
         getValue: function () {
-            const nativeProxy = getNative();
-            if (!nativeProxy || typeof nativeProxy.getValue !== 'function') {
-                return Promise.reject(platformError('someip_getter_unavailable', fieldName + ' getter unavailable'));
+            const field = getField();
+            if (!field || typeof field.getValue !== 'function') {
+                return Promise.reject(platformError(
+                    'someip_getter_unavailable',
+                    fieldName + ' getter unavailable'
+                ));
             }
             return Promise.resolve().then(function () {
-                return nativeProxy.getValue(fieldName, 3000);
+                return field.getValue(3000);
             });
+        },
+        cancel: function () {
+            listeners = [];
+            return cancelNativeSubscription();
         }
     };
 }
@@ -214,10 +335,11 @@ function createLightField(getNative, fieldName, logger) {
 function createOapPlatform(options) {
     const opts = options || {};
     const logger = resolveLogger(opts);
-    const someip = opts.someip || defaultSomeip;
+    const someipBuilders = resolveSomeipBuilders(opts);
     const nativeTick = opts.nativeTick || createNativeTick(opts);
     let cameraNative = null;
     let lightNative = null;
+    let cameraSubscription = null;
     let cameraState = null;
     let ready = false;
     let lastError = null;
@@ -230,31 +352,34 @@ function createOapPlatform(options) {
     }
 
     function subscribeCameraState(proxy) {
-        if (typeof proxy.subscribe === 'function') {
-            try {
-                const result = proxy.subscribe({ name: 'currentState', onReceive: updateCameraState });
-                if (result && typeof result.catch === 'function') {
-                    result.catch(function (err) {
-                        logger.warn('ICAM2Proxy currentState subscribe failed: ' +
-                            (err && err.message ? err.message : err));
-                    });
-                }
-            } catch (err) {
-                logger.warn('ICAM2Proxy currentState subscribe failed: ' +
-                    (err && err.message ? err.message : err));
-            }
+        const field = proxy && proxy.currentState;
+        if (!field) return;
+        if (typeof field.subscribe === 'function') {
+            cameraSubscription = createFieldSubscription(
+                field,
+                updateCameraState,
+                logger,
+                'ICAM2Proxy currentState subscribe failed:'
+            );
         }
-        if (typeof proxy.getValue === 'function') {
-            try {
-                Promise.resolve(proxy.getValue('currentState', 3000)).then(updateCameraState, function (err) {
-                    logger.warn('ICAM2Proxy currentState read failed: ' +
-                        (err && err.message ? err.message : err));
-                });
-            } catch (err) {
-                logger.warn('ICAM2Proxy currentState read failed: ' +
-                    (err && err.message ? err.message : err));
-            }
+        if (typeof field.getValue === 'function') {
+            Promise.resolve().then(function () {
+                return field.getValue(3000);
+            }).then(updateCameraState, function (err) {
+                logWarning(logger, 'ICAM2Proxy currentState read failed:', err);
+            });
         }
+    }
+
+    function cancelCameraSubscription() {
+        const current = cameraSubscription;
+        cameraSubscription = null;
+        if (!current) return Promise.resolve();
+        return Promise.resolve().then(function () {
+            return current.cancel();
+        }).catch(function (err) {
+            logWarning(logger, 'ICAM2Proxy currentState unsubscribe failed:', err);
+        });
     }
 
     const cameraProxy = {
@@ -302,44 +427,53 @@ function createOapPlatform(options) {
             'StatusFunctionsIndicators2', logger)
     };
 
+    function cancelAllSubscriptions() {
+        const jobs = [cancelCameraSubscription()];
+        jobs.push(lightProxy.StatusFunctionsIndicators.cancel());
+        jobs.push(lightProxy.StatusFunctionsIndicators2.cancel());
+        return Promise.all(jobs.map(function (job) {
+            return Promise.resolve(job).catch(function (err) {
+                logWarning(logger, 'SOME/IP unsubscribe failed:', err);
+            });
+        }));
+    }
+
     const api = {
         init: function () {
             if (ready) return Promise.resolve(api);
             if (initPromise) return initPromise;
-            if (!someip || typeof someip.buildProxy !== 'function') {
-                const err = platformError('someip_unavailable', 'someip module is unavailable');
+            if (!someipBuilders) {
+                const err = platformError(
+                    'someip_unavailable',
+                    'SOME/IP typed proxy builder is unavailable'
+                );
                 lastError = err.message;
                 return Promise.reject(err);
             }
-            let cameraCfg;
-            let lightCfg;
-            try {
-                cameraCfg = loadConfig(ICAM_INTERFACE, opts);
-                lightCfg = loadConfig(LIGHT_INTERFACE, opts);
-            } catch (err) {
-                lastError = err.message;
-                return Promise.reject(err);
-            }
-            initPromise = createProxy(someip, cameraCfg, ICAM_INSTANCE, nativeTick).then(function (proxy) {
-                cameraNative = proxy;
-                return createProxy(someip, lightCfg, LIGHT_INSTANCE, nativeTick);
-            }).then(function (proxy) {
-                lightNative = proxy;
-                subscribeCameraState(cameraNative);
-                ready = true;
-                lastError = null;
-                return api;
-            }).catch(function (err) {
-                lastError = err && err.message ? err.message : String(err);
-                const pending = cameraNative;
-                cameraNative = null;
-                lightNative = null;
-                if (pending && typeof pending.shutdown === 'function') {
-                    try { pending.shutdown(); } catch (cleanupErr) { /* best effort */ }
-                }
-                initPromise = null;
-                throw err;
-            });
+            initPromise = createProxy(someipBuilders, ICAM_INTERFACE, ICAM_INSTANCE, nativeTick)
+                .then(function (proxy) {
+                    cameraNative = proxy;
+                    return createProxy(someipBuilders, LIGHT_INTERFACE, LIGHT_INSTANCE, nativeTick);
+                })
+                .then(function (proxy) {
+                    lightNative = proxy;
+                    subscribeCameraState(cameraNative);
+                    ready = true;
+                    lastError = null;
+                    return api;
+                })
+                .catch(function (err) {
+                    lastError = err && err.message ? err.message : String(err);
+                    const pendingCamera = cameraNative;
+                    cameraNative = null;
+                    lightNative = null;
+                    cancelCameraSubscription().catch(function () {});
+                    if (pendingCamera && typeof pendingCamera.shutdown === 'function') {
+                        try { pendingCamera.shutdown(); } catch (cleanupErr) { /* best effort */ }
+                    }
+                    initPromise = null;
+                    throw err;
+                });
             return initPromise;
         },
         getCameraState: function () {
@@ -354,27 +488,26 @@ function createOapPlatform(options) {
         lightProxy: lightProxy,
         shutdown: function () {
             if (shutdownPromise) return shutdownPromise;
-            shutdownPromise = (function () {
+            shutdownPromise = cancelAllSubscriptions().then(function () {
                 const proxies = [lightNative, cameraNative];
                 let chain = Promise.resolve();
                 proxies.forEach(function (proxy) {
                     if (!proxy || typeof proxy.shutdown !== 'function') return;
                     chain = chain.then(function () {
                         return nativeTick(function () { return proxy.shutdown(); }).catch(function (err) {
-                            logger.warn('SOME/IP proxy shutdown failed: ' +
-                                (err && err.message ? err.message : err));
+                            logWarning(logger, 'SOME/IP proxy shutdown failed:', err);
                         });
                     });
                 });
-                return chain.then(function () {
-                    lightNative = null;
-                    cameraNative = null;
-                    cameraState = null;
-                    ready = false;
-                    initPromise = null;
-                    shutdownPromise = null;
-                });
-            })();
+                return chain;
+            }).then(function () {
+                lightNative = null;
+                cameraNative = null;
+                cameraState = null;
+                ready = false;
+                initPromise = null;
+                shutdownPromise = null;
+            });
             return shutdownPromise;
         },
         snapshot: function () {
@@ -397,7 +530,6 @@ module.exports = {
     ICAM_INSTANCE: ICAM_INSTANCE,
     LIGHT_INSTANCE: LIGHT_INSTANCE,
     APP_ROOT: APP_ROOT,
-    DEFAULT_CONFIG_DIRS: DEFAULT_CONFIG_DIRS,
     WIRE_VALUES: WIRE_VALUES,
     createOapPlatform: createOapPlatform
 };

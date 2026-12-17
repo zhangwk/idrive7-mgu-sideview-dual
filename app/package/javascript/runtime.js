@@ -52,6 +52,8 @@ function createRuntime(options) {
 
     const platform = opts.platform || platformModule.createOapPlatform({
         someip: opts.someip,
+        someipBuilders: opts.someipBuilders,
+        oapSdk: opts.oapSdk,
         app: opts.app,
         logger: logger,
         configDirs: opts.configDirs,

@@ -1,34 +1,73 @@
 'use strict';
+
 const assert = require('assert');
-const path = require('path');
 const platformModule = require('../app/package/javascript/platform/oap');
 
-const CAMERA_FILE = 'de_bmw_infotainment_video_cameraproxy_ICAM2Proxy.json';
-const LIGHT_FILE = 'de_bmw_body_Light.json';
-
-function createFakeFs(files) {
-    return {
-        existsSync: function (file) {
-            return Object.prototype.hasOwnProperty.call(files, file);
-        },
-        readFileSync: function (file) {
-            if (!Object.prototype.hasOwnProperty.call(files, file)) {
-                throw new Error('missing file ' + file);
-            }
-            return files[file];
-        }
-    };
+function flush() {
+    return Promise.resolve().then(function () {
+        return Promise.resolve();
+    }).then(function () {
+        return Promise.resolve();
+    }).then(function () {
+        return Promise.resolve();
+    });
 }
 
-function createProxy(kind, state) {
+async function expectRejection(promise) {
+    let error = null;
+    try {
+        await promise;
+    } catch (err) {
+        error = err;
+    }
+    assert.ok(error, 'expected promise to reject');
+    return error;
+}
+
+function createField(state, name, options) {
+    const opts = options || {};
+    const calls = {
+        subscribe: 0,
+        getValue: [],
+        unsubscribe: []
+    };
+    const field = {
+        calls: calls,
+        subscribe: function (listener) {
+            calls.subscribe += 1;
+            state.listeners[name] = listener;
+            if (typeof opts.subscribeResult !== 'undefined') return opts.subscribeResult;
+            return function () {
+                calls.unsubscribe.push('off');
+                return Promise.resolve();
+            };
+        },
+        getValue: function (timeout) {
+            calls.getValue.push(timeout);
+            if (opts.noGetter) {
+                return Promise.reject(new Error(name + ' has no getter'));
+            }
+            if (typeof opts.value !== 'undefined') return Promise.resolve(opts.value);
+            return Promise.resolve(0);
+        },
+        unsubscribe: function (id) {
+            calls.unsubscribe.push(id);
+            return Promise.resolve();
+        }
+    };
+    if (opts.noGetter) delete field.getValue;
+    return field;
+}
+
+function createProxy(state, kind, options) {
+    const opts = options || {};
     const calls = {
         init: 0,
         shutdown: 0,
-        subscribe: [],
-        getValue: [],
         clientAttach: [],
         changeState: [],
-        clientDetach: []
+        clientDetach: [],
+        callMethod: []
     };
     const proxy = {
         kind: kind,
@@ -39,99 +78,104 @@ function createProxy(kind, state) {
         },
         shutdown: function () {
             calls.shutdown += 1;
-            if (state.failShutdown) return Promise.reject(new Error(kind + ' shutdown failed'));
-            return Promise.resolve();
-        },
-        subscribe: function (args) {
-            calls.subscribe.push(args);
-            if (kind === 'camera' && args.name === 'currentState' && args.onReceive) {
-                state.cameraReceive = args.onReceive;
-            }
-            return Promise.resolve();
-        },
-        getValue: function (name, timeout) {
-            calls.getValue.push([name, timeout]);
-            if (kind === 'camera' && name === 'currentState') {
-                return Promise.resolve(state.cameraValue);
-            }
-            if (kind === 'light' && name === 'StatusFunctionsIndicators') {
-                return Promise.resolve(11);
-            }
-            return Promise.resolve(22);
-        },
-        clientAttach: function (args) {
-            calls.clientAttach.push(args);
-            if (state.failNamed && args && typeof args.type === 'string') {
-                return Promise.reject(new Error('named attach unsupported'));
-            }
-            return Promise.resolve(state.cookie);
-        },
-        changeState: function (args) {
-            calls.changeState.push(args);
-            if (state.failNamed && args && args.desiredState &&
-                typeof args.desiredState.application === 'string') {
-                return Promise.reject(new Error('named state unsupported'));
-            }
-            return Promise.resolve();
-        },
-        clientDetach: function (args) {
-            calls.clientDetach.push(args);
             return Promise.resolve();
         }
+    };
+
+    if (kind === 'camera') {
+        proxy.currentState = createField(state, 'currentState', {
+            subscribeResult: opts.cameraSubscribeResult,
+            value: {
+                application: 'DR_STANDBY',
+                mode: 'MODE_MOSAIK',
+                perspective: 7
+            }
+        });
+    } else {
+        proxy.StatusFunctionsIndicators = createField(state, 'StatusFunctionsIndicators', {
+            subscribeResult: opts.lightSubscribeResult,
+            noGetter: opts.noLightGetter,
+            value: 11
+        });
+        proxy.StatusFunctionsIndicators2 = createField(state, 'StatusFunctionsIndicators2', {
+            subscribeResult: opts.lightSubscribeResult,
+            value: 22
+        });
+    }
+
+    if (opts.callMethodFallback) {
+        proxy._someIpProxy = {
+            callMethod: function (method, args, timeout) {
+                calls.callMethod.push([method, args, timeout]);
+                return Promise.resolve(method === 'clientAttach' ? 7 : null);
+            }
+        };
+        return proxy;
+    }
+
+    proxy.clientAttach = function (args) {
+        calls.clientAttach.push(args);
+        if (opts.failNamed && args && typeof args.type === 'string') {
+            return Promise.reject(new Error('named attach unsupported'));
+        }
+        return Promise.resolve(7);
+    };
+    proxy.changeState = function (args) {
+        calls.changeState.push(args);
+        if (opts.failNamed && args && args.desiredState &&
+            typeof args.desiredState.application === 'string') {
+            return Promise.reject(new Error('named state unsupported'));
+        }
+        return Promise.resolve(null);
+    };
+    proxy.clientDetach = function (args) {
+        calls.clientDetach.push(args);
+        return Promise.resolve(null);
     };
     return proxy;
 }
 
 function createPlatform(options) {
     const opts = options || {};
-    const state = {
-        cookie: opts.cookie === undefined ? 7 : opts.cookie,
-        cameraValue: opts.cameraValue || {
-            application: 'DR_STANDBY',
-            mode: 'MODE_MOSAIK',
-            perspective: 7
-        },
-        failNamed: !!opts.failNamed,
-        failShutdown: !!opts.failShutdown
-    };
-    const builds = [];
-    const camera = createProxy('camera', state);
-    const light = createProxy('light', state);
-    const warnings = [];
-    const someip = {
-        buildProxy: function (cfg, instance) {
-            builds.push([cfg, instance]);
-            if (cfg && cfg.interface === 'camera') return Promise.resolve(camera);
-            if (cfg && cfg.interface === 'light') return Promise.resolve(light);
-            throw new Error('unknown interface');
+    const state = { listeners: {}, builds: [], warnings: [] };
+    const camera = createProxy(state, 'camera', opts);
+    const light = createProxy(state, 'light', opts);
+    const builders = {
+        buildAndInitTypedProxy: function (iface, instance, timeout) {
+            state.builds.push([iface, instance, timeout]);
+            if (iface === platformModule.ICAM_INTERFACE) return Promise.resolve(camera);
+            if (iface === platformModule.LIGHT_INTERFACE) return Promise.resolve(light);
+            return Promise.reject(new Error('unknown interface ' + iface));
         }
     };
     const logger = {
         info: function () {},
-        warn: function (message) { warnings.push(message); },
+        warn: function (message) { state.warnings.push(message); },
         error: function () {}
     };
+    const fs = {
+        existsSync: function () {
+            throw new Error('SOME/IP config JSON must not be read');
+        },
+        readFileSync: function () {
+            throw new Error('SOME/IP config JSON must not be read');
+        }
+    };
     const platform = platformModule.createOapPlatform({
-        someip: someip,
+        someipBuilders: builders,
         logger: logger,
-        fs: createFakeFs(opts.files || {}),
-        configDirs: opts.configDirs || ['/first', '/second'],
+        fs: fs,
         nativeTick: function (fn) { return Promise.resolve().then(fn); }
     });
-    return {
-        platform: platform,
-        camera: camera,
-        light: light,
-        builds: builds,
-        warnings: warnings,
-        state: state
-    };
+    return { platform: platform, state: state, camera: camera, light: light };
 }
 
 module.exports = async function run() {
     assert.strictEqual(platformModule.ICAM_INTERFACE,
         'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy');
     assert.strictEqual(platformModule.LIGHT_INTERFACE, 'de.bmw.body.Light');
+    assert.strictEqual(platformModule.ICAM_INSTANCE, '1');
+    assert.strictEqual(platformModule.LIGHT_INSTANCE, '1');
     assert.deepStrictEqual(platformModule.WIRE_VALUES, {
         CLIENT_INDIRECT: 1,
         DR_ACTIVE: 51,
@@ -140,161 +184,84 @@ module.exports = async function run() {
         OFF: 0
     });
 
-    const firstDir = '/first';
-    const secondDir = '/second';
-    const files = {};
-    files[path.join(secondDir, CAMERA_FILE)] = JSON.stringify({
-        interface: 'camera',
-        from: 'second'
-    });
-    files[path.join(firstDir, LIGHT_FILE)] = JSON.stringify({
-        interface: 'light',
-        from: 'first'
-    });
+    const fixture = createPlatform({ failNamed: true });
+    const platform = fixture.platform;
+    await platform.init();
 
-    const harness = createPlatform({
-        files: files,
-        configDirs: [firstDir, secondDir],
-        cameraValue: {
-            currentState: {
-                application: 'DR_STANDBY',
-                mode: 'MODE_MOSAIK',
-                perspective: 7
-            }
-        }
-    });
-    await harness.platform.init();
-    await harness.platform.init();
-    assert.strictEqual(harness.builds.length, 2);
-    assert.deepStrictEqual(harness.builds[0], [{
-        interface: 'camera',
-        from: 'second'
-    }, '1']);
-    assert.deepStrictEqual(harness.builds[1], [{
-        interface: 'light',
-        from: 'first'
-    }, '1']);
-    assert.strictEqual(harness.camera.calls.init, 1);
-    assert.strictEqual(harness.light.calls.init, 1);
-    assert.strictEqual(harness.platform.snapshot().ready, true);
-    assert.strictEqual(harness.platform.snapshot().camera, true);
-    assert.strictEqual(harness.platform.snapshot().light, true);
+    assert.deepStrictEqual(fixture.state.builds, [
+        ['de.bmw.infotainment.video.cameraproxy.ICAM2Proxy', '1', 10000],
+        ['de.bmw.body.Light', '1', 10000]
+    ]);
+    assert.strictEqual(fixture.camera.calls.init, 0, 'typed builder already initializes proxies');
+    assert.strictEqual(fixture.light.calls.init, 0, 'typed builder already initializes proxies');
+    assert.strictEqual(fixture.camera.currentState.calls.subscribe, 1);
+    assert.deepStrictEqual(fixture.camera.currentState.calls.getValue, [3000]);
 
-    assert.strictEqual(harness.camera.calls.subscribe.length, 1);
-    assert.strictEqual(harness.camera.calls.subscribe[0].name, 'currentState');
-    assert.deepStrictEqual(harness.camera.calls.getValue[0], ['currentState', 3000]);
-    assert.deepStrictEqual(harness.platform.getCameraState(), {
-        application: 'DR_STANDBY',
-        mode: 'MODE_MOSAIK',
-        perspective: 7
-    });
-    harness.state.cameraReceive([{
-        application: 'DR_ACTIVE',
-        mode: 'MODE_MOSAIK',
-        perspective: 3
-    }]);
-    assert.deepStrictEqual(harness.platform.getCameraState(), {
-        application: 'DR_ACTIVE',
-        mode: 'MODE_MOSAIK',
-        perspective: 3
-    });
+    const cookie = await platform.cameraProxy.clientAttach({ type: 'CLIENT_INDIRECT' });
+    assert.strictEqual(cookie, 7);
+    assert.strictEqual(fixture.camera.calls.clientAttach.length, 2);
+    assert.deepStrictEqual(fixture.camera.calls.clientAttach[0], { type: 'CLIENT_INDIRECT' });
+    assert.deepStrictEqual(fixture.camera.calls.clientAttach[1], { type: 1 });
 
-    const attachResult = await harness.platform.cameraProxy.clientAttach({
-        type: 'CLIENT_INDIRECT'
-    });
-    assert.strictEqual(attachResult, 7);
-    assert.deepStrictEqual(harness.camera.calls.clientAttach[0], {
-        type: 'CLIENT_INDIRECT'
-    });
-
-    harness.state.failNamed = true;
-    const fallbackAttach = await harness.platform.cameraProxy.clientAttach({
-        type: 'CLIENT_INDIRECT'
-    });
-    assert.strictEqual(fallbackAttach, 7);
-    assert.deepStrictEqual(harness.camera.calls.clientAttach[1], {
-        type: 'CLIENT_INDIRECT'
-    });
-    assert.deepStrictEqual(harness.camera.calls.clientAttach[2], { type: 1 });
-
-    await harness.platform.cameraProxy.changeState({
-        cookie: 7,
+    await platform.cameraProxy.changeState({
+        cookie: cookie,
         desiredState: {
             application: 'DR_ACTIVE',
             mode: 'MODE_MOSAIK',
             perspective: 3
         }
     });
-    assert.deepStrictEqual(harness.camera.calls.changeState[0], {
+    assert.deepStrictEqual(fixture.camera.calls.changeState[1], {
         cookie: 7,
-        desiredState: {
-            application: 'DR_ACTIVE',
-            mode: 'MODE_MOSAIK',
-            perspective: 3
-        }
-    });
-    assert.deepStrictEqual(harness.camera.calls.changeState[1], {
-        cookie: 7,
-        desiredState: {
-            application: 51,
-            mode: 50,
-            perspective: 3
-        }
+        desiredState: { application: 51, mode: 50, perspective: 3 }
     });
 
-    await harness.platform.cameraProxy.changeState({
-        cookie: 7,
-        desiredState: {
-            application: 'DR_STANDBY',
-            mode: 'MODE_MOSAIK'
-        }
-    });
-    assert.deepStrictEqual(harness.camera.calls.changeState[3], {
-        cookie: 7,
-        desiredState: {
-            application: 50,
-            mode: 50,
-            perspective: undefined
-        }
-    });
+    const lightValue = await platform.lightProxy.StatusFunctionsIndicators.getValue();
+    assert.strictEqual(lightValue, 11);
+    assert.deepStrictEqual(fixture.light.StatusFunctionsIndicators.calls.getValue, [3000]);
 
-    await harness.platform.cameraProxy.clientDetach({ cookie: 7 });
-    assert.deepStrictEqual(harness.camera.calls.clientDetach[0], { cookie: 7 });
-
-    const lightListenerValues = [];
-    const off = harness.platform.lightProxy.StatusFunctionsIndicators.subscribe(function (value) {
-        lightListenerValues.push(value);
-    });
-    assert.strictEqual(harness.light.calls.subscribe.length, 1);
-    assert.strictEqual(harness.light.calls.subscribe[0].name, 'StatusFunctionsIndicators');
-    harness.light.calls.subscribe[0].onReceive(1);
-    assert.deepStrictEqual(lightListenerValues, [1]);
+    const off = platform.lightProxy.StatusFunctionsIndicators.subscribe(function () {});
     off();
-    harness.light.calls.subscribe[0].onReceive(2);
-    assert.deepStrictEqual(lightListenerValues, [1]);
-    assert.strictEqual(await harness.platform.lightProxy.StatusFunctionsIndicators.getValue(), 11);
-    assert.deepStrictEqual(harness.light.calls.getValue[0], ['StatusFunctionsIndicators', 3000]);
+    await platform.shutdown();
+    assert.strictEqual(fixture.camera.currentState.calls.unsubscribe.length, 1);
+    assert.strictEqual(fixture.light.StatusFunctionsIndicators.calls.unsubscribe.length, 1);
+    assert.strictEqual(fixture.camera.calls.shutdown, 1);
+    assert.strictEqual(fixture.light.calls.shutdown, 1);
 
-    harness.state.failShutdown = true;
-    const shutdownResult = await harness.platform.shutdown();
-    assert.strictEqual(shutdownResult, undefined);
-    assert.strictEqual(harness.light.calls.shutdown, 1);
-    assert.strictEqual(harness.camera.calls.shutdown, 1);
-    assert.ok(harness.warnings.some(function (message) {
-        return message.indexOf('camera shutdown failed') >= 0;
-    }));
-    assert.strictEqual(harness.platform.snapshot().ready, false);
-    assert.strictEqual(harness.platform.snapshot().camera, false);
-    assert.strictEqual(harness.platform.snapshot().light, false);
-    assert.strictEqual(harness.platform.getCameraState(), null);
+    const fallback = createPlatform({ callMethodFallback: true });
+    await fallback.platform.init();
+    await fallback.platform.cameraProxy.clientAttach({ type: 1 });
+    assert.deepStrictEqual(fallback.camera.calls.callMethod, [
+        ['clientAttach', { type: 1 }, 10000]
+    ]);
+    await fallback.platform.shutdown();
 
-    const missing = createPlatform({ files: {}, configDirs: ['/none'] });
-    let missingError = null;
-    try {
-        await missing.platform.init();
-    } catch (err) {
-        missingError = err;
-    }
-    assert.ok(missingError);
-    assert.strictEqual(missingError.code, 'someip_config_missing');
+    const noGetter = createPlatform({ noLightGetter: true });
+    await noGetter.platform.init();
+    const missingGetter = await expectRejection(
+        noGetter.platform.lightProxy.StatusFunctionsIndicators.getValue()
+    );
+    assert.strictEqual(missingGetter.code, 'someip_getter_unavailable');
+    await noGetter.platform.shutdown();
+
+    const asyncId = createPlatform({
+        cameraSubscribeResult: Promise.resolve(91),
+        lightSubscribeResult: Promise.resolve(92)
+    });
+    await asyncId.platform.init();
+    const unsubscribeLight = asyncId.platform.lightProxy.StatusFunctionsIndicators2.subscribe(function () {});
+    unsubscribeLight();
+    await flush();
+    await asyncId.platform.shutdown();
+    assert.deepStrictEqual(asyncId.camera.currentState.calls.unsubscribe, [91]);
+    assert.deepStrictEqual(asyncId.light.StatusFunctionsIndicators2.calls.unsubscribe, [92]);
+
+    const unavailable = platformModule.createOapPlatform({
+        oapSdk: null,
+        someip: null,
+        someipBuilders: null,
+        nativeTick: function (fn) { return Promise.resolve().then(fn); }
+    });
+    const unavailableError = await expectRejection(unavailable.init());
+    assert.strictEqual(unavailableError.code, 'someip_unavailable');
 };

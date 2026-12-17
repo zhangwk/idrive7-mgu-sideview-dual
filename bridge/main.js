@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('fs');
-const { DEFAULT_CONFIG } = require('../app/package/javascript/config');
-const { createConfigStore } = require('../app/package/javascript/config-store');
+const { DEFAULT_CONFIG } = require('./config');
+const { createConfigStore } = require('./config-store');
 const { createMguClient } = require('./mgu-client');
 const { createClusterClient } = require('./cluster-client');
 const { createReceiverClient } = require('./receiver-client');

@@ -159,3 +159,13 @@ rm -f /dev/shm/mgu-video-sideview-dual
 ## 10. 实车验收入口
 
 部署完成后，按照 `docs/vehicle-acceptance.md` 执行 13 项实车验收。验收必须在停车或有人协助时进行，不单独驾驶操作。任何一项失败时，保留日志和状态，不继续驾驶测试。
+
+## 11. mgu-store 发布资产
+
+通过 mgu-store 安装时，来源为 `zhangwk/idrive7-mgu-sideview-dual` 的 GitHub **Releases**，不是 Branch/Tags。Release 标签和名称必须为 `catalog`，资产为：
+
+- `sideview-dual@0.1.0.tgz`：receiver、bridge helper、systemd units 和许可证。
+- `sideview_dual@0.1.0.tgz`：扁平 OAP 应用包。
+- `catalog.json`：最后上传，供 mgu-store 读取组件清单。
+
+catalog 中应用 `sideview_dual` 通过 `requires` 依赖工具 `sideview-dual`，因此工具会先安装。公共仓库无需 token；私有仓库只能在 mgu-store 运行环境中配置 token，不得写入仓库或日志。生成与校验步骤见 `docs/PUBLISHING.md`。

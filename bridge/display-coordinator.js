@@ -1,6 +1,6 @@
 'use strict';
 const EventEmitter = require('events').EventEmitter;
-const configModule = require('../app/package/javascript/config');
+const configModule = require('./config');
 const mguModule = require('./mgu-client');
 const clusterModule = require('./cluster-client');
 const receiverModule = require('./receiver-client');

@@ -7,6 +7,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const DEPLOYMENT = path.join(ROOT, 'docs', 'deployment.md');
 const ACCEPTANCE = path.join(ROOT, 'docs', 'vehicle-acceptance.md');
+const PUBLISHING = path.join(ROOT, 'docs', 'PUBLISHING.md');
 
 function read(file) {
     assert.strictEqual(fs.existsSync(file), true, 'missing ' + file);
@@ -24,6 +25,7 @@ function hasNot(text, needle, label) {
 module.exports = async function run() {
     const deployment = read(DEPLOYMENT);
     const acceptance = read(ACCEPTANCE);
+    const publishing = read(PUBLISHING);
 
     [
         '/var/opt/sideview-dual/current/',
@@ -65,6 +67,19 @@ module.exports = async function run() {
     const orderEnd = deployment.indexOf('## 7. 健康检查');
     assert.ok(orderStart >= 0, 'deployment startup order heading missing');
     assert.ok(orderEnd > orderStart, 'deployment health check heading missing');
+
+    [
+        'Releases',
+        '不要选择 Branch/Tags',
+        'make -C native/receiver receiver',
+        'npm run package:release',
+        'catalog.json',
+        'sideview-dual@0.1.0.tgz',
+        'sideview_dual@0.1.0.tgz',
+        '公共仓库无需 token'
+    ].forEach(function (value) {
+        has(publishing, value, 'publishing guide');
+    });
     const startup = deployment.slice(orderStart, orderEnd);
     const receiverPos = startup.indexOf('receiver systemd');
     const bridgePos = startup.indexOf('bridge helper');

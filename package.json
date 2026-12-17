@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "node tools/run-tests.js",
-    "check:node8": "node tools/check-node8.js"
+    "check:node8": "node tools/check-node8.js",
+    "package:release": "node tools/package-release.js"
   }
 }

@@ -1,0 +1,114 @@
+{
+  "id": "sideview-dual",
+  "kind": "tool",
+  "version": "0.1.0",
+  "title": "Side View Dual Receiver",
+  "description": "Side View Dual receiver, bridge and systemd units",
+  "license": "MIT",
+  "mguHmi": ["ID7"],
+  "files": [
+    {
+      "path": "sideview-dual-receiver",
+      "from": "native/receiver/build/sideview-dual-receiver",
+      "mode": "0755"
+    },
+    {
+      "path": "prepare-video-ring.sh",
+      "from": "native/receiver/packaging/prepare-video-ring.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "bridge/cluster-client.js",
+      "from": "bridge/cluster-client.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/config.js",
+      "from": "bridge/config.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/config-store.js",
+      "from": "bridge/config-store.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/control-server.js",
+      "from": "bridge/control-server.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/display-coordinator.js",
+      "from": "bridge/display-coordinator.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/i420.js",
+      "from": "bridge/i420.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/main.js",
+      "from": "bridge/main.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/mgu-client.js",
+      "from": "bridge/mgu-client.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/receiver-client.js",
+      "from": "bridge/receiver-client.js",
+      "mode": "0644"
+    },
+    {
+      "path": "bridge/ring-reader.js",
+      "from": "bridge/ring-reader.js",
+      "mode": "0644"
+    },
+    {
+      "path": "licenses/COPYING",
+      "from": "native/receiver/COPYING",
+      "mode": "0644"
+    },
+    {
+      "path": "licenses/woc/LICENSE",
+      "from": "native/receiver/vendor/woc/LICENSE",
+      "mode": "0644"
+    },
+    {
+      "path": "licenses/cr-kit/LICENSE",
+      "from": "native/receiver/vendor/cr-kit/LICENSE",
+      "mode": "0644"
+    },
+    {
+      "path": "licenses/cr-kit/MPL-2.0.txt",
+      "from": "native/receiver/vendor/cr-kit/LICENSES/MPL-2.0.txt",
+      "mode": "0644"
+    },
+    {
+      "path": "THIRD-PARTY-NOTICES.md",
+      "from": "THIRD-PARTY-NOTICES.md",
+      "mode": "0644"
+    }
+  ],
+  "units": [
+    {
+      "name": "sideview-dual-receiver.socket",
+      "from": "native/receiver/packaging/units/sideview-dual-receiver.socket"
+    },
+    {
+      "name": "sideview-dual-receiver.service",
+      "from": "native/receiver/packaging/units/sideview-dual-receiver.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "sideview-dual-receiver.socket",
+      "target": "sockets.target"
+    }
+  ],
+  "recmgr": [],
+  "restart": ["sideview-dual-receiver.service"]
+}

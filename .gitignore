@@ -5,3 +5,4 @@ out/
 .DS_Store
 app/package/data/
 coverage/
+dist/

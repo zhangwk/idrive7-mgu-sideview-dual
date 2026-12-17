@@ -1,0 +1,232 @@
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const releaseModule = require('../tools/package-release');
+
+const ROOT = path.join(__dirname, '..');
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+
+function mkdirp(dir) {
+    if (fs.existsSync(dir)) return;
+    const parent = path.dirname(dir);
+    if (parent && parent !== dir) mkdirp(parent);
+    try {
+        fs.mkdirSync(dir, 0o755);
+    } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+    }
+}
+
+function removeTree(dir) {
+    if (!fs.existsSync(dir)) return;
+    fs.readdirSync(dir).forEach(function (name) {
+        const full = path.join(dir, name);
+        const stat = fs.lstatSync(full);
+        if (stat.isDirectory()) removeTree(full);
+        else fs.unlinkSync(full);
+    });
+    fs.rmdirSync(dir);
+}
+
+function fakeElf() {
+    const buf = Buffer.alloc(64);
+    buf[0] = 0x7f;
+    buf[1] = 0x45;
+    buf[2] = 0x4c;
+    buf[3] = 0x46;
+    buf[4] = 2;
+    buf[5] = 1;
+    buf[6] = 1;
+    buf.writeUInt16LE(62, 18);
+    return buf;
+}
+
+function writeReceiver(file, data, mode) {
+    mkdirp(path.dirname(file));
+    fs.writeFileSync(file, data);
+    fs.chmodSync(file, mode || 0o755);
+    return file;
+}
+
+function readJsonFile(file) {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function expectReleaseFailure(tmp, name, receiverPath, matcher) {
+    let error = null;
+    try {
+        releaseModule.packageRelease({
+            root: ROOT,
+            distDir: path.join(tmp, 'dist-' + name),
+            receiverPath: receiverPath
+        });
+    } catch (err) {
+        error = err;
+    }
+    assert.ok(error, name + ' must fail');
+    assert.ok(matcher.test(error.message), name + ' failure is wrong: ' + error.message);
+    assert.ok(error.message.indexOf('make -C native/receiver receiver') >= 0,
+        name + ' must show the receiver build command');
+}
+
+function walkJs(dir, out) {
+    fs.readdirSync(dir).sort().forEach(function (name) {
+        const full = path.join(dir, name);
+        const stat = fs.statSync(full);
+        if (stat.isDirectory()) walkJs(full, out);
+        else if (/\.js$/.test(name)) out.push(full);
+    });
+    return out;
+}
+
+module.exports = async function run() {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sideview-release-'));
+    try {
+        const fake = writeReceiverAlias(path.join(tmp, 'receiver', 'sideview-dual-receiver'));
+        expectReleaseFailure(tmp, 'missing', path.join(tmp, 'no-receiver'), /receiver is missing/);
+        expectReleaseFailure(tmp, 'not-elf',
+            writeReceiver(path.join(tmp, 'invalid', 'plain'), Buffer.from('not an elf')),
+            /not an ELF binary/);
+        const wrongClass = fakeElf();
+        wrongClass[4] = 1;
+        expectReleaseFailure(tmp, 'wrong-class',
+            writeReceiver(path.join(tmp, 'invalid', 'class'), wrongClass),
+            /not an x86-64/);
+        const wrongData = fakeElf();
+        wrongData[5] = 2;
+        expectReleaseFailure(tmp, 'wrong-data',
+            writeReceiver(path.join(tmp, 'invalid', 'data'), wrongData),
+            /not an x86-64/);
+        const wrongMachine = fakeElf();
+        wrongMachine.writeUInt16LE(40, 18);
+        expectReleaseFailure(tmp, 'wrong-machine',
+            writeReceiver(path.join(tmp, 'invalid', 'machine'), wrongMachine),
+            /not an x86-64/);
+        expectReleaseFailure(tmp, 'not-executable',
+            writeReceiver(path.join(tmp, 'invalid', 'mode'), fakeElf(), 0o644),
+            /not executable/);
+
+        const firstDir = path.join(tmp, 'dist-first');
+        const secondDir = path.join(tmp, 'dist-second');
+        const result = releaseModule.packageRelease({
+            root: ROOT,
+            distDir: firstDir,
+            receiverPath: fake
+        });
+        releaseModule.packageRelease({
+            root: ROOT,
+            distDir: secondDir,
+            receiverPath: fake
+        });
+
+        const toolName = 'sideview-dual@' + VERSION + '.tgz';
+        const appName = 'sideview_dual@' + VERSION + '.tgz';
+        assert.strictEqual(path.basename(result.toolArtifact), toolName);
+        assert.strictEqual(path.basename(result.appArtifact), appName);
+        assert.strictEqual(path.basename(result.catalog), 'catalog.json');
+
+        const toolData = fs.readFileSync(result.toolArtifact);
+        const appData = fs.readFileSync(result.appArtifact);
+        const catalogData = fs.readFileSync(result.catalog);
+        assert.strictEqual(toolData[9], 3, 'gzip header OS byte must be Unix');
+        assert.strictEqual(appData[9], 3, 'gzip header OS byte must be Unix');
+        assert.ok(toolData.equals(fs.readFileSync(path.join(secondDir, toolName))),
+            'tool artifact must be deterministic');
+        assert.ok(appData.equals(fs.readFileSync(path.join(secondDir, appName))),
+            'app artifact must be deterministic');
+        assert.ok(catalogData.equals(fs.readFileSync(path.join(secondDir, 'catalog.json'))),
+            'catalog must be deterministic');
+
+        const catalog = readJsonFile(result.catalog);
+        assert.strictEqual(catalog.schema, 2);
+        assert.strictEqual(catalogData.toString('utf8').endsWith('\n'), true);
+        assert.strictEqual(catalog.components.length, 2);
+        assert.strictEqual(catalog.components[0].id, 'sideview-dual');
+        assert.strictEqual(catalog.components[1].id, 'sideview_dual');
+        assert.strictEqual(catalog.components[0].kind, 'tool');
+        assert.strictEqual(catalog.components[1].kind, 'app');
+        assert.deepStrictEqual(catalog.components[0].mguHmi, ['ID7']);
+        assert.deepStrictEqual(catalog.components[1].mguHmi, ['ID7']);
+        assert.strictEqual(catalog.components[0].uninstallable, true);
+        assert.strictEqual(catalog.components[1].uninstallable, true);
+        assert.deepStrictEqual(catalog.components[1].requires, { 'sideview-dual': VERSION });
+        catalog.components.forEach(function (component, index) {
+            const data = index === 0 ? toolData : appData;
+            assert.strictEqual(component.version, VERSION);
+            assert.strictEqual(component.artifact.name, data === toolData ? toolName : appName);
+            assert.strictEqual(component.artifact.size, data.length);
+            assert.strictEqual(component.artifact.sha256,
+                require('crypto').createHash('sha256').update(data).digest('hex'));
+            assert.strictEqual(component.artifact.url,
+                'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/catalog/' +
+                component.artifact.name);
+        });
+        assert.strictEqual(catalog.components[0].title, 'Side View Dual Receiver');
+        assert.strictEqual(catalog.components[0].description,
+            'Side View Dual receiver, bridge and systemd units');
+        assert.strictEqual(catalog.components[1].title, 'Side View Dual');
+        assert.strictEqual(catalog.components[1].description,
+            readJsonFile(path.join(ROOT, 'app', 'package', 'package.json')).description);
+
+        const tool = releaseModule.untar(toolData);
+        const toolManifest = JSON.parse(tool['component.json'].data.toString('utf8'));
+        assert.strictEqual(toolManifest.id, 'sideview-dual');
+        assert.strictEqual(toolManifest.kind, 'tool');
+        assert.strictEqual(toolManifest.version, VERSION);
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(toolManifest, 'requires'), false);
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(toolManifest, 'uninstallable'), false);
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(toolManifest, 'license'), false);
+        assert.deepStrictEqual(toolManifest.enable, [
+            { unit: 'sideview-dual-receiver.socket', target: 'sockets.target' }
+        ]);
+        assert.deepStrictEqual(toolManifest.restart, ['sideview-dual-receiver.service']);
+        assert.strictEqual(tool['files/sideview-dual-receiver'].data.equals(fakeElf()), true);
+        assert.strictEqual(tool['files/sideview-dual-receiver'].mode & 0o111, 0o111);
+        assert.ok(tool['files/prepare-video-ring.sh']);
+        assert.ok(tool['units/sideview-dual-receiver.socket']);
+        assert.ok(tool['units/sideview-dual-receiver.service']);
+        assert.ok(tool['files/licenses/COPYING']);
+        assert.ok(tool['files/licenses/woc/LICENSE']);
+        assert.ok(tool['files/licenses/cr-kit/LICENSE']);
+        assert.ok(tool['files/licenses/cr-kit/MPL-2.0.txt']);
+        assert.ok(tool['files/THIRD-PARTY-NOTICES.md']);
+        walkJs(path.join(ROOT, 'bridge'), []).forEach(function (file) {
+            const relative = path.relative(ROOT, file).split(path.sep).join('/');
+            assert.ok(tool['files/' + relative], 'tool artifact missing ' + relative);
+            const source = fs.readFileSync(file, 'utf8');
+            assert.strictEqual(source.indexOf('../app/package'), -1,
+                'bridge helper must not depend on app sources: ' + relative);
+        });
+        assert.ok(tool['files/bridge/config.js']);
+        assert.ok(tool['files/bridge/config-store.js']);
+        toolManifest.files.forEach(function (item) {
+            const payload = tool['files/' + item.path];
+            assert.ok(payload, 'manifest names missing file ' + item.path);
+            assert.strictEqual(item.sha256,
+                require('crypto').createHash('sha256').update(payload.data).digest('hex'));
+        });
+        toolManifest.units.forEach(function (item) {
+            assert.ok(tool['units/' + item.name], 'manifest names missing unit ' + item.name);
+        });
+
+        const app = releaseModule.untar(appData);
+        const appPkg = JSON.parse(app['package.json'].data.toString('utf8'));
+        assert.strictEqual(appPkg.name, 'sideview_dual');
+        assert.deepStrictEqual(appPkg.mguHmi, ['ID7']);
+        assert.ok(app['javascript/app.js']);
+        assert.ok(app['manifest.json']);
+        assert.ok(app['permissions.json']);
+        assert.ok(app['rhmiData/application.json']);
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(app, 'node_modules/oap-sdk'), false);
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(app, 'data'), false);
+    } finally {
+        removeTree(tmp);
+    }
+};
+
+function writeReceiverAlias(file) {
+    return writeReceiver(file, fakeElf());
+}

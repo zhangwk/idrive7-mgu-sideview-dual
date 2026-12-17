@@ -21,5 +21,8 @@
     "backgroundPriority": 200,
     "someipManifest": "manifest.json"
   },
-  "mguAppStartType": "autostart"
+  "mguAppStartType": "autostart",
+  "mguHmi": [
+    "ID7"
+  ]
 }
