@@ -5,6 +5,11 @@
 - `native/receiver/` 自有集成代码：GPL-3.0-or-later；修改文件保留 SPDX 头并注明修改说明。
 - `native/receiver/vendor/woc`：AVB 解码与帧生产实现，来源为 bimmerhub-cam34 0.2.1，commit `b4bc5ec3a774ca8c696b4dd06feb6cf24d502859`；保留上游 `COPYING`、`vendor/UPSTREAM` 和 `native/receiver/vendor/woc/LICENSE`。上游归档未包含 `NOTICE`，不创建上游 `NOTICE`。
 - `native/receiver/vendor/cr-kit/src/log.h`、`native/receiver/vendor/cr-kit/src/log.cpp`：GPL-3.0-or-later，来源映射为上游 `vendor/cr/src/log.h` 与 `vendor/cr/src/log.cpp`。
+- `native/receiver/tools/ramses_abi.py`、`native/receiver/tools/woc_abi.py`：GPL-3.0-or-later，来源为 bimmerhub-cam34 0.2.1 的 `vendor/cr/tools/ramses_abi.py` 和 `vendor/woc/tools/woc_abi.py`；用于生成 link-only ABI stub 和校验动态库导入。
+
+## MIT
+
+- `native/receiver/vendor/woc/abi/include/mfx/`：Intel Media SDK headers，Copyright (c) 2007-2019 Intel Corporation，MIT License；仓库内保留 `native/receiver/vendor/woc/abi/include/mfx/LICENSE`。这些头文件仅用于编译 target receiver，不会进入发布包。
 
 ## MPL-2.0
 

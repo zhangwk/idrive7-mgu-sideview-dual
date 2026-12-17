@@ -4,7 +4,14 @@
 
 ## 1. 先构建 receiver
 
-发布包必须包含真实的 Ubuntu 18.04 amd64 x86-64 receiver 二进制。不要在仓库里提交占位文件或假 ELF。先在 Ubuntu 18.04 amd64 环境构建：
+发布包必须包含真实的 Ubuntu 18.04 amd64 x86-64 receiver 二进制。不要在仓库里提交占位文件或假 ELF。先在 Ubuntu 18.04 amd64 环境构建。仓库内已包含上游 ABI 头和 symbol lists，Makefile 会生成 link-only stubs 并把真实 SONAME 写入 `DT_NEEDED`；这些 stubs 只是构建产物，不进入发布包。
+
+```sh
+docker run --rm -v "$PWD:/work" -w /work ubuntu:18.04 bash -lc \
+  'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends build-essential python3 python3-pyelftools && make -C native/receiver receiver'
+```
+
+如果已经在 Ubuntu 18.04 amd64 环境中，也可以直接执行：
 
 ```sh
 make -C native/receiver receiver

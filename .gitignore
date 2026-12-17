@@ -6,3 +6,5 @@ out/
 app/package/data/
 coverage/
 dist/
+native/receiver/tests/ring_test
+native/receiver/tests/session_test

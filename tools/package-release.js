@@ -384,12 +384,13 @@ module.exports = {
 };
 
 if (require.main === module) {
-    packageRelease().then(function (result) {
+    try {
+        const result = packageRelease();
         console.log('Wrote ' + path.relative(process.cwd(), result.toolArtifact));
         console.log('Wrote ' + path.relative(process.cwd(), result.appArtifact));
         console.log('Wrote ' + path.relative(process.cwd(), result.catalog));
-    }).catch(function (err) {
+    } catch (err) {
         console.error(err && err.stack ? err.stack : String(err));
         process.exit(1);
-    });
+    }
 }

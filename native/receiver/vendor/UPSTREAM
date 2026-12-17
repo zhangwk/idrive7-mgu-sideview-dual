@@ -42,8 +42,19 @@ Imported files:
 - vendor/cr/LICENSE
 - vendor/cr/LICENSES/MPL-2.0.txt
 - COPYING
+- abi/include/mfx/LICENSE
+- abi/include/mfx/mfxdefs.h
+- abi/include/mfx/mfxstructures.h
+- abi/include/mfx/mfxvideo.h
+- abi/libmfx.symbols
+- abi/libva.symbols
+- abi/libva-drm.symbols
+- abi/libias_avb.symbols
+- tools/woc_abi.py
+- tools/ramses_abi.py (from upstream vendor/cr/tools/ramses_abi.py)
 
 Exclusions and mapping:
 - 未导入 `cid_main.cpp`；`vendor/cr` 只导入 `kit/yuv_atlas.*`、`kit/frame_clock.h`、`src/log.*` 及其许可证。
 - The upstream archive has no NOTICE file; no upstream NOTICE is created.
+- ABI headers and symbol lists are used only to build link-only stubs for the head unit libraries; no copied runtime library or fake binary is imported or released.
 - TCsF application, helper, BMW SDK, and runtime libraries are not imported.
