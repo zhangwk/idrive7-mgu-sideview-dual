@@ -76,6 +76,7 @@ module.exports = async function run() {
         'catalog.json',
         'sideview-dual-tool@0.1.3.tgz',
         'sideview_dual@0.1.3.tgz',
+        'sideview-dual-tool.png',
         '公共仓库无需 token'
     ].forEach(function (value) {
         has(publishing, value, 'publishing guide');

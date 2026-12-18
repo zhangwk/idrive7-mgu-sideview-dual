@@ -19,6 +19,26 @@ API = 'https://api.github.com'
 UPLOADS = 'https://uploads.github.com'
 
 
+def content_type_for(name):
+    if name.endswith('.tgz') or name.endswith('.tar.gz'):
+        return 'application/gzip'
+    if name.endswith('.png'):
+        return 'image/png'
+    if name.endswith('.json'):
+        return 'application/json'
+    return 'application/octet-stream'
+
+
+def unique_names(names):
+    seen = set()
+    result = []
+    for name in names:
+        if name not in seen:
+            seen.add(name)
+            result.append(name)
+    return result
+
+
 def api(path, method='GET', payload=None, host=API, content_type=None):
     url = host + path
     data = None
@@ -52,24 +72,34 @@ def main():
     dist = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'dist'))
     with open(os.path.join(dist, 'catalog.json'), 'r', encoding='utf-8') as handle:
         catalog = json.load(handle)
-    version = catalog['components'][0]['version']
-    names = [component['artifact']['name'] for component in catalog['components']]
-    names.append('catalog.json')
+    components = catalog.get('components') or []
+    if not components:
+        raise RuntimeError('catalog.json has no components')
+    version = components[0]['version']
+    upload_names = [component['artifact']['name'] for component in components]
+    upload_names.extend(component['icon'] for component in components if component.get('icon'))
+    upload_names.append('catalog.json')
+    upload_names = unique_names(upload_names)
+
+    uploads = []
+    for name in upload_names:
+        path = os.path.join(dist, name)
+        if not os.path.isfile(path):
+            raise RuntimeError('missing release asset: ' + path)
+        uploads.append((name, path, content_type_for(name)))
 
     release = api('/repos/%s/releases/tags/%s' % (REPO, TAG))
     release_id = release['id']
 
     for asset in release.get('assets', []):
         name = asset['name']
-        if name in names or name.endswith('.tgz'):
+        if name in upload_names or name.endswith('.tgz') or name.endswith('.png'):
             print('delete', name)
             api('/repos/%s/releases/assets/%d' % (REPO, asset['id']), method='DELETE')
 
-    for name in names:
-        path = os.path.join(dist, name)
+    for name, path, content_type in uploads:
         with open(path, 'rb') as handle:
             payload = handle.read()
-        content_type = 'application/json' if name == 'catalog.json' else 'application/gzip'
         query = urllib.parse.urlencode({'name': name})
         print('upload', name)
         api('/repos/%s/releases/%d/assets?%s' % (REPO, release_id, query),

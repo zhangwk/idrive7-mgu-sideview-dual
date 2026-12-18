@@ -166,6 +166,7 @@ rm -f /dev/shm/mgu-video-sideview-dual
 
 - `sideview-dual-tool@0.1.3.tgz`：receiver、bridge helper、systemd units 和许可证。
 - `sideview_dual@0.1.3.tgz`：扁平 OAP 应用包。
+- `sideview-dual-tool.png`：receiver 工具图标。
 - `catalog.json`：最后上传，供 mgu-store 读取组件清单。
 
 catalog 中应用 `sideview_dual` 通过 `requires` 依赖工具 `sideview-dual-tool`，因此工具会先安装。公共仓库无需 token；私有仓库只能在 mgu-store 运行环境中配置 token，不得写入仓库或日志。生成与校验步骤见 `docs/PUBLISHING.md`。

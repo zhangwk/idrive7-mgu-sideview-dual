@@ -84,9 +84,10 @@ function createHarness(options) {
 
     const lastEntry = opts.lastEntry || appModule.loadEntryUuids()[0];
     app.startReason = opts.startReason || '';
-    app.rhmiApplication = opts.deliverHmi ? null : rhmi;
+    app.rhmiApplication = opts.initialHmi === false ? null : (opts.deliverHmi ? null : rhmi);
     app.start = function () {
         order.push('app.start');
+        if (opts.emitInitializedInStart) app.emit('initialized');
         return Promise.resolve();
     };
     app.registerActive = function () {
@@ -147,6 +148,12 @@ function createHarness(options) {
     function wait(ms) {
         waitCalls.push(ms);
         if (opts.deliverHmi) app.rhmiApplication = rhmi;
+        if (opts.deliverHmiAfterCalls && waitCalls.length === opts.deliverHmiAfterCalls) {
+            app.rhmiApplication = rhmi;
+        }
+        if (typeof opts.waitImpl === 'function') {
+            return opts.waitImpl(ms, waitCalls.length, app, rhmi);
+        }
         return Promise.resolve();
     }
 
@@ -202,6 +209,14 @@ function flush() {
     return new Promise(function (resolve) {
         setImmediate(resolve);
     });
+}
+
+async function waitFor(predicate, label) {
+    for (let i = 0; i < 100; i += 1) {
+        if (predicate()) return;
+        await flush();
+    }
+    throw new Error('timed out waiting for ' + (label || 'condition'));
 }
 
 module.exports = async function run() {
@@ -300,6 +315,55 @@ module.exports = async function run() {
     assert.strictEqual(failure.message, 'runtime start failed');
     assert.strictEqual(failing.exitCodes.length, 0);
     assert.deepStrictEqual(failing.order.slice(-2), ['ui.unbind', 'runtime.stop']);
+
+    const sdkInitHarness = createHarness({
+        deliverHmi: false,
+        emitInitializedInStart: true,
+        startReason: 'ENTRY_POINT'
+    });
+    const sdkInitResult = await appModule.startApp(sdkInitHarness.startOptions);
+    sdkInitHarness.app.emit('initialized');
+    await flush();
+    await flush();
+    assert.strictEqual(sdkInitHarness.order.filter(function (item) {
+        return item === 'createRuntime';
+    }).length, 1, 'initialized event must not create a second runtime');
+    assert.strictEqual(sdkInitHarness.order.filter(function (item) {
+        return item === 'app.initialized';
+    }).length, 1, 'app.initialized must be called once');
+    await sdkInitResult.cleanup();
+
+    const lateWaits = [];
+    const lateHarness = createHarness({
+        initialHmi: false,
+        startReason: 'ENTRY_POINT',
+        waitImpl: function () {
+            return new Promise(function (resolve) {
+                lateWaits.push(resolve);
+            });
+        }
+    });
+    const lateStart = appModule.startApp(lateHarness.startOptions);
+    await waitFor(function () { return lateWaits.length === 1; }, 'initial HMI wait');
+    lateHarness.app.emit('entryPointExecute', entryUuid);
+    await waitFor(function () { return lateWaits.length === 2; }, 'background HMI watcher wait');
+    lateWaits[0]();
+    const lateResult = await lateStart;
+    assert.strictEqual(lateResult.ui, null);
+    assert.ok(lateHarness.order.indexOf('runtime.start') >= 0);
+    assert.ok(lateHarness.order.indexOf('app.initialized') >= 0);
+    assert.strictEqual(lateHarness.order.indexOf('rhmi.openEntryState:' + entryUuid), -1,
+        'entry must stay pending until HMI arrives');
+
+    lateHarness.app.rhmiApplication = lateHarness.rhmi;
+    lateWaits[1]();
+    await waitFor(function () {
+        return lateHarness.order.indexOf('rhmi.openEntryState:' + entryUuid) >= 0;
+    }, 'late HMI entry open');
+    assert.strictEqual(lateResult.ui, lateHarness.ui);
+    assert.ok(lateHarness.order.indexOf('entry.init') >= 0);
+    assert.ok(lateHarness.order.indexOf('rhmi.mapEntryState:' + entryUuid) >= 0);
+    await lateResult.cleanup();
 
     const missing = await assertRejects(appModule.startApp({ sdk: {}, app: {} }));
     assert.strictEqual(missing.message, 'OnlineApp is required');

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -8,6 +9,11 @@ const releaseModule = require('../tools/package-release');
 
 const ROOT = path.join(__dirname, '..');
 const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+const ICON_SOURCE = path.join(
+    ROOT, 'app', 'package', 'rhmiData', 'variantGroups', 'Common', 'images', 'sideview_dual_icon.png'
+);
+const ICON_NAME = 'sideview-dual-tool.png';
+const PNG_MAGIC = Buffer.from('89504e470d0a1a0a', 'hex');
 
 function mkdirp(dir) {
     if (fs.existsSync(dir)) return;
@@ -55,6 +61,10 @@ function readJsonFile(file) {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
+function sha256(data) {
+    return crypto.createHash('sha256').update(data).digest('hex');
+}
+
 function expectReleaseFailure(tmp, name, receiverPath, matcher) {
     let error = null;
     try {
@@ -70,6 +80,22 @@ function expectReleaseFailure(tmp, name, receiverPath, matcher) {
     assert.ok(matcher.test(error.message), name + ' failure is wrong: ' + error.message);
     assert.ok(error.message.indexOf('make -C native/receiver receiver') >= 0,
         name + ' must show the receiver build command');
+}
+
+function expectIconFailure(tmp, name, iconPath, matcher) {
+    let error = null;
+    try {
+        releaseModule.packageRelease({
+            root: ROOT,
+            distDir: path.join(tmp, 'dist-' + name),
+            receiverPath: writeReceiverAlias(path.join(tmp, 'receiver', 'sideview-dual-receiver')),
+            iconPath: iconPath
+        });
+    } catch (err) {
+        error = err;
+    }
+    assert.ok(error, name + ' must fail');
+    assert.ok(matcher.test(error.message), name + ' failure is wrong: ' + error.message);
 }
 
 function walkJs(dir, out) {
@@ -109,6 +135,13 @@ module.exports = async function run() {
             writeReceiver(path.join(tmp, 'invalid', 'mode'), fakeElf(), 0o644),
             /not executable/);
 
+        const notPng = path.join(tmp, 'invalid', 'not-png.png');
+        fs.writeFileSync(notPng, Buffer.from('not a png'));
+        expectIconFailure(tmp, 'not-png', notPng, /not a PNG/);
+        const oversizedPng = path.join(tmp, 'invalid', 'oversized.png');
+        fs.writeFileSync(oversizedPng, Buffer.concat([PNG_MAGIC, Buffer.alloc(128 * 1024)]));
+        expectIconFailure(tmp, 'oversized-icon', oversizedPng, /larger than 128 KiB/);
+
         const firstDir = path.join(tmp, 'dist-first');
         const secondDir = path.join(tmp, 'dist-second');
         const result = releaseModule.packageRelease({
@@ -126,17 +159,27 @@ module.exports = async function run() {
         const appName = 'sideview_dual@' + VERSION + '.tgz';
         assert.strictEqual(path.basename(result.toolArtifact), toolName);
         assert.strictEqual(path.basename(result.appArtifact), appName);
+        assert.strictEqual(path.basename(result.toolIcon), ICON_NAME);
         assert.strictEqual(path.basename(result.catalog), 'catalog.json');
 
         const toolData = fs.readFileSync(result.toolArtifact);
         const appData = fs.readFileSync(result.appArtifact);
+        const toolIconData = fs.readFileSync(result.toolIcon);
         const catalogData = fs.readFileSync(result.catalog);
+        assert.ok(toolIconData.length > PNG_MAGIC.length);
+        assert.ok(toolIconData.length <= 128 * 1024);
+        assert.ok(toolIconData.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC),
+            'tool icon must have a PNG signature');
+        assert.ok(toolIconData.equals(fs.readFileSync(ICON_SOURCE)),
+            'tool icon must match the application icon source');
         assert.strictEqual(toolData[9], 3, 'gzip header OS byte must be Unix');
         assert.strictEqual(appData[9], 3, 'gzip header OS byte must be Unix');
         assert.ok(toolData.equals(fs.readFileSync(path.join(secondDir, toolName))),
             'tool artifact must be deterministic');
         assert.ok(appData.equals(fs.readFileSync(path.join(secondDir, appName))),
             'app artifact must be deterministic');
+        assert.ok(toolIconData.equals(fs.readFileSync(path.join(secondDir, ICON_NAME))),
+            'tool icon must be deterministic');
         assert.ok(catalogData.equals(fs.readFileSync(path.join(secondDir, 'catalog.json'))),
             'catalog must be deterministic');
 
@@ -158,12 +201,14 @@ module.exports = async function run() {
             assert.strictEqual(component.version, VERSION);
             assert.strictEqual(component.artifact.name, data === toolData ? toolName : appName);
             assert.strictEqual(component.artifact.size, data.length);
-            assert.strictEqual(component.artifact.sha256,
-                require('crypto').createHash('sha256').update(data).digest('hex'));
+            assert.strictEqual(component.artifact.sha256, sha256(data));
             assert.strictEqual(component.artifact.url,
                 'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/catalog/' +
                 component.artifact.name);
         });
+        assert.strictEqual(catalog.components[0].icon, ICON_NAME);
+        assert.strictEqual(catalog.components[0].iconSha256, sha256(toolIconData));
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(catalog.components[1], 'icon'), false);
         assert.strictEqual(catalog.components[0].title, 'Side View Dual Receiver');
         assert.strictEqual(catalog.components[0].description,
             'Side View Dual receiver, bridge and systemd units');

@@ -12,6 +12,12 @@ const RELEASE_BASE = 'https://github.com/zhangwk/idrive7-mgu-sideview-dual/relea
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const MGU_HMI = ['ID7'];
 const TOOL_ID = 'sideview-dual-tool';
+const TOOL_ICON_NAME = 'sideview-dual-tool.png';
+const TOOL_ICON_RELATIVE = path.join(
+    'app', 'package', 'rhmiData', 'variantGroups', 'Common', 'images', 'sideview_dual_icon.png'
+);
+const MAX_ICON_BYTES = 128 * 1024;
+const PNG_MAGIC = Buffer.from('89504e470d0a1a0a', 'hex');
 const LOGGING_ID_RE = /^[A-Z]{4}$/;
 const TOOL_PASS_THROUGH = [
     'mguHmi',
@@ -169,6 +175,25 @@ function validateReceiver(root, receiverPath) {
     }
 }
 
+function validateIcon(file) {
+    const source = path.resolve(file);
+    let stat;
+    try {
+        stat = fs.statSync(source);
+    } catch (err) {
+        throw new Error('tool icon is missing at ' + source);
+    }
+    if (!stat.isFile()) throw new Error('tool icon is not a file at ' + source);
+    if (stat.size > MAX_ICON_BYTES) {
+        throw new Error('tool icon is larger than 128 KiB at ' + source);
+    }
+    const data = fs.readFileSync(source);
+    if (data.length < PNG_MAGIC.length || !data.slice(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+        throw new Error('tool icon is not a PNG file at ' + source);
+    }
+    return data;
+}
+
 function validateVersions(root) {
     const rootPkg = readJson(path.join(root, 'package.json'));
     const appPkg = readJson(path.join(root, 'app', 'package', 'package.json'));
@@ -320,6 +345,10 @@ function packageRelease(options) {
     const component = info.component;
     const appPkg = info.appPkg;
     const receiverData = validateReceiver(root, opts.receiverPath);
+    const iconSource = opts.iconPath ?
+        (path.isAbsolute(opts.iconPath) ? opts.iconPath : path.resolve(root, opts.iconPath)) :
+        path.join(root, TOOL_ICON_RELATIVE);
+    const toolIconData = validateIcon(iconSource);
 
     if (component.id !== TOOL_ID || component.kind !== 'tool') {
         throw new Error('component.json must describe the sideview-dual-tool tool');
@@ -332,6 +361,7 @@ function packageRelease(options) {
     const appData = buildAppArtifact(root);
     const toolName = component.id + '@' + version + '.tgz';
     const appName = appPkg.name + '@' + version + '.tgz';
+    const toolIconSha256 = sha256(toolIconData);
 
     const catalog = {
         schema: 2,
@@ -343,6 +373,8 @@ function packageRelease(options) {
                 description: component.description || '',
                 version: version,
                 artifact: artifactInfo(toolName, toolData),
+                icon: TOOL_ICON_NAME,
+                iconSha256: toolIconSha256,
                 uninstallable: true,
                 mguHmi: MGU_HMI.slice()
             },
@@ -365,9 +397,11 @@ function packageRelease(options) {
     mkdirp(distDir);
     const toolFile = path.join(distDir, toolName);
     const appFile = path.join(distDir, appName);
+    const toolIconFile = path.join(distDir, TOOL_ICON_NAME);
     const catalogFile = path.join(distDir, 'catalog.json');
     fs.writeFileSync(toolFile, toolData);
     fs.writeFileSync(appFile, appData);
+    fs.writeFileSync(toolIconFile, toolIconData);
     fs.writeFileSync(catalogFile, JSON.stringify(catalog, null, 2) + '\n', 'utf8');
 
     return {
@@ -376,6 +410,7 @@ function packageRelease(options) {
         version: version,
         toolArtifact: toolFile,
         appArtifact: appFile,
+        toolIcon: toolIconFile,
         catalog: catalogFile,
         catalogJson: catalog
     };
@@ -386,6 +421,7 @@ module.exports = {
     tgz: tgz,
     untar: untar,
     validateReceiver: validateReceiver,
+    validateIcon: validateIcon,
     packageRelease: packageRelease
 };
 
@@ -394,6 +430,7 @@ if (require.main === module) {
         const result = packageRelease();
         console.log('Wrote ' + path.relative(process.cwd(), result.toolArtifact));
         console.log('Wrote ' + path.relative(process.cwd(), result.appArtifact));
+        console.log('Wrote ' + path.relative(process.cwd(), result.toolIcon));
         console.log('Wrote ' + path.relative(process.cwd(), result.catalog));
     } catch (err) {
         console.error(err && err.stack ? err.stack : String(err));

@@ -11,6 +11,7 @@ const APPLICATION_FILE = path.join(PACKAGE_ROOT, 'rhmiData', 'application.json')
 const START_REASONS = ['ENTRY_POINT', 'BOOKMARK', 'LUM'];
 const WAIT_ATTEMPTS = 150;
 const WAIT_MS = 100;
+const HMI_TIMEOUT_MS = 4000;
 
 let oapSdk = null;
 try { oapSdk = require('oap-sdk'); } catch (err) { oapSdk = null; }
@@ -37,19 +38,41 @@ function resolveLogger(sdk, explicit) {
     return noopLogger();
 }
 
-function loadEntryUuids(file) {
+function errorText(err) {
+    return err && err.message ? err.message : String(err);
+}
+
+function loadEntryPoints(file) {
     try {
         const doc = JSON.parse(fs.readFileSync(file || APPLICATION_FILE, 'utf8'));
         const entries = doc && doc.application && Array.isArray(doc.application.entryPoints) ?
             doc.application.entryPoints : [];
         const out = [];
         entries.forEach(function (entry) {
-            if (entry && entry.uuid) out.push(entry.uuid);
+            if (!entry || typeof entry.uuid !== 'string' || !entry.uuid) return;
+            out.push({
+                uuid: entry.uuid,
+                name: typeof entry.name === 'string' ? entry.name : '',
+                textId: typeof entry.textId === 'string' ? entry.textId : '',
+                icon: typeof entry.icon === 'string' ? entry.icon : ''
+            });
         });
         return out;
     } catch (err) {
         return [];
     }
+}
+
+function loadEntryUuids(file) {
+    return loadEntryPoints(file).map(function (entry) {
+        return entry.uuid;
+    });
+}
+
+function firstText(primary, fallback) {
+    if (typeof primary === 'string' && primary) return primary;
+    if (typeof fallback === 'string') return fallback;
+    return '';
 }
 
 function createStartApp(options) {
@@ -64,31 +87,71 @@ function createStartApp(options) {
     const runtimeFactory = opts.createRuntime || runtimeModule.createRuntime;
     const createUi = opts.createUi || uiModule.createUi;
     const createHmiText = opts.createHmiText || hmiTextModule.createHmiText;
+    const hmiTimeoutMs = typeof opts.hmiTimeoutMs === 'number' && opts.hmiTimeoutMs > 0 ?
+        opts.hmiTimeoutMs : HMI_TIMEOUT_MS;
 
     if (typeof OnlineApp !== 'function') {
         return Promise.reject(new Error('OnlineApp is required'));
     }
 
     const app = opts.app || new OnlineApp();
+    const entryPoints = loadEntryPoints(opts.applicationFile);
+    const entryPointById = {};
+    entryPoints.forEach(function (entry) {
+        entryPointById[entry.uuid] = entry;
+    });
+
     let runtime = null;
     let ui = null;
+    let uiRhmi = null;
     let stopping = null;
-    let openEntryFn = null;
+    let shutdownPromise = null;
+    let shutdownRequested = false;
+    let rhmi = null;
+    let wiring = null;
+    let wiringRhmi = null;
+    let hmiWired = false;
+    let hmiPolling = false;
+    let mainState = null;
+    let lifecyclePromise = null;
+    let initializedPromise = null;
+    let initializedDone = false;
+    let mapped = {};
+    let mapping = {};
+    let entryInits = {};
+    let opening = null;
+    let currentOpeningUuid = null;
+    let pendingEntryUuid = null;
+    let autoOpenAttempted = false;
+    const stackBound = new WeakSet();
 
     function log(level, message) {
         try {
-            if (logger && typeof logger[level] === 'function') logger[level]('sideview-dual: ' + message);
+            if (logger && typeof logger[level] === 'function') {
+                logger[level]('sideview-dual: ' + message);
+            }
         } catch (err) { /* never let logging break lifecycle */ }
     }
 
-    function active() {
-        if (!app || typeof app.registerActive !== 'function') return Promise.resolve();
-        return Promise.resolve().then(function () {
-            return app.registerActive();
-        }).then(function () {
-            log('info', 'registered active');
-        }).catch(function (err) {
-            log('warn', 'registerActive failed: ' + (err && err.message ? err.message : err));
+    function withTimeout(promise, ms, label) {
+        return new Promise(function (resolve, reject) {
+            let settled = false;
+            const timer = setTimeout(function () {
+                if (settled) return;
+                settled = true;
+                reject(new Error(label + ' timed out after ' + ms + ' ms'));
+            }, ms);
+            Promise.resolve(promise).then(function (value) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve(value);
+            }, function (err) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                reject(err);
+            });
         });
     }
 
@@ -101,275 +164,639 @@ function createStartApp(options) {
         }
     }
 
+    function active() {
+        if (!app || typeof app.registerActive !== 'function') return Promise.resolve();
+        return withTimeout(safeCall(app, 'registerActive'), hmiTimeoutMs, 'app.registerActive')
+            .then(function () {
+                log('info', 'registered active');
+            })
+            .catch(function (err) {
+                log('warn', 'registerActive failed: ' + errorText(err));
+            });
+    }
+
+    function notifyHmiVisible(method) {
+        if (!app || typeof app[method] !== 'function') return Promise.resolve();
+        return withTimeout(safeCall(app, method), hmiTimeoutMs, 'app.' + method)
+            .catch(function (err) {
+                log('warn', method + ' failed: ' + errorText(err));
+            });
+    }
+
     function cleanup() {
         if (stopping) return stopping;
+        shutdownRequested = true;
         stopping = Promise.resolve().then(function () {
             if (ui && typeof ui.unbind === 'function') {
-                try { ui.unbind(); } catch (err) { log('warn', 'UI unbind failed: ' + err); }
+                try { ui.unbind(); } catch (err) { log('warn', 'UI unbind failed: ' + errorText(err)); }
             }
             if (runtime && typeof runtime.stop === 'function') {
                 return Promise.resolve(runtime.stop()).catch(function (err) {
-                    log('warn', 'runtime stop failed: ' + (err && err.message ? err.message : err));
+                    log('warn', 'runtime stop failed: ' + errorText(err));
                 });
             }
             return null;
-        }).then(function () {
-            stopping = null;
-        }, function (err) {
-            stopping = null;
-            log('warn', 'cleanup failed: ' + (err && err.message ? err.message : err));
+        }).catch(function (err) {
+            log('warn', 'cleanup failed: ' + errorText(err));
         });
         return stopping;
     }
 
     function shutdown(code) {
-        return cleanup().then(function () {
+        shutdownRequested = true;
+        if (shutdownPromise) return shutdownPromise;
+        shutdownPromise = cleanup().then(function () {
             exit(code || 0);
         });
+        return shutdownPromise;
     }
 
-    function waitForHmi() {
-        let rhmi = app.rhmiApplication;
-        if (rhmi) return Promise.resolve(rhmi);
-        log('warn', 'no HMI application yet after start: waiting');
-        let attempt = 0;
-        function next() {
-            if (attempt >= WAIT_ATTEMPTS) return Promise.resolve(app.rhmiApplication || null);
-            attempt += 1;
-            return Promise.resolve(wait(WAIT_MS)).then(function () {
-                rhmi = app.rhmiApplication;
-                if (rhmi) return rhmi;
-                return next();
-            });
-        }
-        return next();
-    }
-
-    function resolveComponent(rhmi, name) {
-        if (!rhmi || typeof rhmi.getByName !== 'function') return null;
+    function resolveComponent(targetRhmi, name) {
+        if (!targetRhmi || typeof targetRhmi.getByName !== 'function') return null;
         try {
-            return rhmi.getByName(name) || null;
+            return targetRhmi.getByName(name) || null;
         } catch (err) {
-            log('warn', 'component lookup failed for ' + name + ': ' +
-                (err && err.message ? err.message : err));
+            log('warn', 'component lookup failed for ' + name + ': ' + errorText(err));
             return null;
         }
     }
 
-    function wireHmi(rhmi) {
-        if (!rhmi) return Promise.resolve(null);
-        const components = function (name) { return resolveComponent(rhmi, name); };
-        const hmiText = createHmiText();
-        ui = createUi({
-            components: components,
-            hmiText: hmiText,
-            locale: opts.locale || 'zh_CN',
-            initialConfig: runtime && typeof runtime.getConfig === 'function' ?
-                runtime.getConfig() : undefined,
-            saveConfig: function (config) {
-                return runtime ? runtime.saveConfig(config) : Promise.resolve();
-            },
-            onConfigChange: function (config) {
-                return runtime ? runtime.applyConfig(config) : Promise.resolve();
-            }
-        });
-        if (runtime && typeof runtime.attachUi === 'function') runtime.attachUi(ui);
-
-        const mainState = resolveComponent(rhmi, 'MAIN');
-        const entryUuids = loadEntryUuids(opts.applicationFile);
-        const mapped = {};
-        let opening = null;
-
-        function findSdkEntry(uuid) {
-            if (!app || typeof app.getEntryPoints !== 'function') return null;
-            let entries = [];
-            try {
-                entries = app.getEntryPoints() || [];
-            } catch (err) {
-                log('warn', 'get entry points failed: ' +
-                    (err && err.message ? err.message : err));
-                return null;
-            }
-            for (let i = 0; i < entries.length; i += 1) {
-                const entry = entries[i];
-                let description = null;
-                try {
-                    description = entry && typeof entry.getDescription === 'function' ?
-                        entry.getDescription() : (entry && entry.description);
-                } catch (err) {
-                    log('warn', 'entry description failed: ' +
-                        (err && err.message ? err.message : err));
-                }
-                if (description && description.uuid === uuid) return entry;
-            }
+    function sdkDescription(entry) {
+        if (!entry) return null;
+        try {
+            if (typeof entry.getDescription === 'function') return entry.getDescription() || null;
+            return entry.description || null;
+        } catch (err) {
+            log('warn', 'entry description failed: ' + errorText(err));
             return null;
         }
+    }
 
-        function initSdkEntry(entry) {
-            if (!entry || typeof entry.init !== 'function') return Promise.resolve();
-            return Promise.resolve().then(function () {
-                return entry.init();
-            }).catch(function (err) {
-                log('warn', 'entry init failed: ' +
-                    (err && err.message ? err.message : err));
+    function findSdkEntry(uuid) {
+        if (!app || typeof app.getEntryPoints !== 'function') return null;
+        let entries = [];
+        try {
+            entries = app.getEntryPoints() || [];
+        } catch (err) {
+            log('warn', 'get entry points failed: ' + errorText(err));
+            return null;
+        }
+        for (let i = 0; i < entries.length; i += 1) {
+            const entry = entries[i];
+            const description = sdkDescription(entry);
+            const candidate = description && description.uuid ? description.uuid :
+                (entry && entry.uuid);
+            if (candidate === uuid) return entry;
+        }
+        return null;
+    }
+
+    function entryMetadata(uuid, sdkEntry) {
+        const configured = entryPointById[uuid] || {};
+        const description = sdkDescription(sdkEntry) || {};
+        return {
+            uuid: uuid,
+            name: firstText(description.name, configured.name),
+            textId: firstText(description.textId, configured.textId),
+            icon: firstText(description.icon, configured.icon)
+        };
+    }
+
+    function initSdkEntry(uuid, sdkEntry) {
+        if (!sdkEntry || typeof sdkEntry.init !== 'function') return Promise.resolve();
+        if (!entryInits[uuid]) {
+            entryInits[uuid] = withTimeout(Promise.resolve().then(function () {
+                return sdkEntry.init();
+            }), hmiTimeoutMs, 'entry.init').catch(function (err) {
+                delete entryInits[uuid];
+                log('warn', 'entry init failed: ' + errorText(err));
             });
         }
+        return entryInits[uuid];
+    }
 
-        function enableSdkEntry(entry) {
-            if (!entry || typeof entry.setAvailability !== 'function') return Promise.resolve();
-            return Promise.resolve().then(function () {
-                return entry.setAvailability('ENABLED');
-            }).catch(function (err) {
-                log('warn', 'entry enable failed: ' +
-                    (err && err.message ? err.message : err));
-            });
+    function mapEntry(uuid) {
+        if (!uuid || !rhmi || !mainState || typeof rhmi.mapEntryState !== 'function') {
+            return Promise.resolve(false);
         }
+        if (mapped[uuid]) return Promise.resolve(true);
+        if (mapping[uuid]) return mapping[uuid];
 
-        function mapEntry(uuid) {
-            if (!uuid || !mainState || !rhmi || typeof rhmi.mapEntryState !== 'function') {
-                return Promise.resolve();
-            }
-            if (mapped[uuid]) return Promise.resolve();
-            const sdkEntry = findSdkEntry(uuid);
-            return initSdkEntry(sdkEntry).then(function () {
-                return Promise.resolve(rhmi.mapEntryState(uuid, mainState));
-            }).catch(function (err) {
-                log('warn', 'map entry failed for ' + uuid + ': ' +
-                    (err && err.message ? err.message : err));
-            }).then(function () {
-                return enableSdkEntry(sdkEntry);
-            }).then(function () {
-                mapped[uuid] = true;
-            });
-        }
+        const targetRhmi = rhmi;
+        const targetMain = mainState;
+        const sdkEntry = findSdkEntry(uuid);
+        const metadata = entryMetadata(uuid, sdkEntry);
+        let stateMapped = false;
 
-        function openEntry(uuid) {
-            if (!uuid) return Promise.resolve();
-            if (opening) return opening;
-            if (!rhmi || typeof rhmi.openEntryState !== 'function') {
-                log('warn', 'entry point requested without HMI: ' + uuid);
-                return Promise.resolve();
-            }
-            opening = mapEntry(uuid).then(function () {
-                if (mainState && typeof mainState.updateResources === 'function') {
-                    return Promise.resolve(mainState.updateResources()).catch(function (err) {
-                        log('warn', 'updateResources failed: ' +
-                            (err && err.message ? err.message : err));
+        mapping[uuid] = Promise.resolve()
+            .then(function () {
+                return initSdkEntry(uuid, sdkEntry);
+            })
+            .then(function () {
+                if (shutdownRequested || rhmi !== targetRhmi || mainState !== targetMain) return false;
+                return withTimeout(Promise.resolve().then(function () {
+                    return targetRhmi.mapEntryState(uuid, targetMain);
+                }), hmiTimeoutMs, 'rhmi.mapEntryState').then(function () {
+                    stateMapped = true;
+                    return true;
+                }, function (err) {
+                    log('warn', 'map entry failed for ' + uuid + ': ' + errorText(err));
+                    return false;
+                });
+            })
+            .then(function (mappedOk) {
+                if (!mappedOk || shutdownRequested || rhmi !== targetRhmi) return false;
+                const entryPoint = sdkEntry && sdkEntry.entryPoint;
+                return Promise.resolve()
+                    .then(function () {
+                        if (!metadata.textId || !entryPoint || typeof entryPoint.setText !== 'function') return null;
+                        return withTimeout(Promise.resolve().then(function () {
+                            return entryPoint.setText(metadata.textId);
+                        }), hmiTimeoutMs, 'entryPoint.setText').catch(function (err) {
+                            log('warn', 'entry text failed for ' + uuid + ': ' + errorText(err));
+                        });
+                    })
+                    .then(function () {
+                        if (!metadata.icon || !entryPoint || typeof entryPoint.setIcon !== 'function') return null;
+                        return withTimeout(Promise.resolve().then(function () {
+                            return entryPoint.setIcon(metadata.icon);
+                        }), hmiTimeoutMs, 'entryPoint.setIcon').catch(function (err) {
+                            log('warn', 'entry icon failed for ' + uuid + ': ' + errorText(err));
+                        });
+                    })
+                    .then(function () {
+                        if (!sdkEntry || typeof sdkEntry.setAvailability !== 'function') return null;
+                        return withTimeout(Promise.resolve().then(function () {
+                            return sdkEntry.setAvailability('ENABLED');
+                        }), hmiTimeoutMs, 'entry.setAvailability').catch(function (err) {
+                            log('warn', 'entry enable failed for ' + uuid + ': ' + errorText(err));
+                        });
+                    })
+                    .then(function () {
+                        return true;
                     });
-                }
-                return null;
-            }).then(function () {
-                return rhmi.openEntryState(uuid);
-            }).catch(function (err) {
-                log('error', 'open entry failed for ' + uuid + ': ' +
-                    (err && err.message ? err.message : err));
-            }).then(function () {
-                opening = null;
+            })
+            .then(function (ok) {
+                if (ok && stateMapped && rhmi === targetRhmi) mapped[uuid] = true;
+                delete mapping[uuid];
+                return !!(ok && stateMapped);
+            }, function (err) {
+                delete mapping[uuid];
+                log('warn', 'map entry failed for ' + uuid + ': ' + errorText(err));
+                return false;
             });
+
+        return mapping[uuid];
+    }
+
+    function updateResources() {
+        if (!mainState || typeof mainState.updateResources !== 'function') return Promise.resolve();
+        return withTimeout(Promise.resolve().then(function () {
+            return mainState.updateResources();
+        }), hmiTimeoutMs, 'main.updateResources').catch(function (err) {
+            log('warn', 'updateResources failed: ' + errorText(err));
+        });
+    }
+
+    function openEntry(uuid) {
+        if (!uuid || shutdownRequested) return Promise.resolve();
+        if (!rhmi || !mainState || !hmiWired || !initializedDone) {
+            pendingEntryUuid = uuid;
+            if (!rhmi || !hmiWired) ensureHmi();
+            return Promise.resolve();
+        }
+        if (opening) {
+            if (uuid !== currentOpeningUuid) pendingEntryUuid = uuid;
             return opening;
         }
-        openEntryFn = openEntry;
 
-        if (app && typeof app.on === 'function') {
-            app.on('entryPointExecute', function (uuid) {
-                openEntry(uuid);
+        pendingEntryUuid = null;
+        currentOpeningUuid = uuid;
+        opening = Promise.resolve()
+            .then(function () {
+                return mapEntry(uuid);
+            })
+            .then(function () {
+                return updateResources();
+            })
+            .then(function () {
+                if (!rhmi || !initializedDone || shutdownRequested) return null;
+                if (typeof rhmi.openEntryState !== 'function') return null;
+                return withTimeout(Promise.resolve().then(function () {
+                    return rhmi.openEntryState(uuid);
+                }), hmiTimeoutMs, 'rhmi.openEntryState').then(function () {
+                    log('info', 'opened entry ' + uuid);
+                }, function (err) {
+                    log('error', 'open entry failed for ' + uuid + ': ' + errorText(err));
+                });
+            })
+            .catch(function (err) {
+                log('error', 'open entry failed for ' + uuid + ': ' + errorText(err));
+            })
+            .then(function () {
+                const next = pendingEntryUuid;
+                pendingEntryUuid = null;
+                currentOpeningUuid = null;
+                opening = null;
+                if (next && !shutdownRequested) return openEntry(next);
+                return null;
             });
-        }
+        return opening;
+    }
 
-        if (rhmi && typeof rhmi.on === 'function') {
-            rhmi.on('applicationStackChanged', function (stack) {
-                const visible = !!(stack && Object.keys(stack).length > 0 && ('ROOT_APP' in stack));
-                if (visible) {
-                    if (app && typeof app.registerHmiVisible === 'function') {
-                        safeCall(app, 'registerHmiVisible').catch(function (err) {
-                            log('warn', 'registerHmiVisible failed: ' +
-                                (err && err.message ? err.message : err));
-                        });
-                    }
-                } else if (app && typeof app.unregisterHmiVisible === 'function') {
-                    safeCall(app, 'unregisterHmiVisible').catch(function (err) {
-                        log('warn', 'unregisterHmiVisible failed: ' +
-                            (err && err.message ? err.message : err));
-                    });
-                }
-            });
+    function getStartReason() {
+        let reason = '';
+        if (app && typeof app.getVisibilityData === 'function') {
+            try {
+                const data = app.getVisibilityData();
+                if (data && data.reason) reason = String(data.reason);
+            } catch (err) {
+                log('warn', 'getVisibilityData failed: ' + errorText(err));
+            }
         }
+        if (!reason && app && app.startReason) reason = String(app.startReason);
+        return reason;
+    }
 
-        return Promise.all(entryUuids.map(mapEntry)).then(function () {
-            return {
-                ui: ui,
-                openEntry: openEntry,
-                mainState: mainState
-            };
+    function getLastEntry() {
+        if (!app || typeof app.getLastExecutedEntryPointUuid !== 'function') return null;
+        try {
+            return app.getLastExecutedEntryPointUuid() || null;
+        } catch (err) {
+            log('warn', 'getLastExecutedEntryPointUuid failed: ' + errorText(err));
+            return null;
+        }
+    }
+
+    function flushPendingEntry() {
+        if (shutdownRequested || !initializedDone) return opening || Promise.resolve();
+        if (!hmiWired || !rhmi) {
+            if (pendingEntryUuid || !autoOpenAttempted) ensureHmi();
+            return opening || Promise.resolve();
+        }
+        if (opening) {
+            if (pendingEntryUuid === currentOpeningUuid) pendingEntryUuid = null;
+            return opening;
+        }
+        if (pendingEntryUuid) {
+            const uuid = pendingEntryUuid;
+            pendingEntryUuid = null;
+            return openEntry(uuid);
+        }
+        if (autoOpenAttempted) return Promise.resolve();
+        autoOpenAttempted = true;
+        const lastEntry = getLastEntry();
+        if (!lastEntry || START_REASONS.indexOf(getStartReason()) < 0) return Promise.resolve();
+        log('info', 'auto-opening entry ' + lastEntry);
+        return openEntry(lastEntry);
+    }
+
+    function wireResult() {
+        return {
+            ui: ui,
+            openEntry: openEntry,
+            mainState: mainState
+        };
+    }
+
+    function bindStackEvents(targetRhmi) {
+        if (!targetRhmi || typeof targetRhmi.on !== 'function') return;
+        if (stackBound.has(targetRhmi)) return;
+        stackBound.add(targetRhmi);
+        targetRhmi.on('applicationStackChanged', function (stack) {
+            if (shutdownRequested || rhmi !== targetRhmi) return;
+            const visible = !!(stack && Object.keys(stack).length > 0 && ('ROOT_APP' in stack));
+            if (visible) notifyHmiVisible('registerHmiVisible');
+            else notifyHmiVisible('unregisterHmiVisible');
         });
+    }
+
+    function wireHmi(nextRhmi) {
+        if (!nextRhmi || shutdownRequested) return Promise.resolve(null);
+        if (rhmi === nextRhmi && hmiWired) return Promise.resolve(wireResult());
+        if (wiring) {
+            if (wiringRhmi === nextRhmi) return wiring;
+            return wiring.then(function () {
+                return wireHmi(nextRhmi);
+            }, function () {
+                return wireHmi(nextRhmi);
+            });
+        }
+
+        wiringRhmi = nextRhmi;
+        if (rhmi !== nextRhmi) {
+            rhmi = nextRhmi;
+            mainState = null;
+            hmiWired = false;
+            mapped = {};
+            mapping = {};
+        }
+
+        wiring = Promise.resolve().then(function () {
+            if (shutdownRequested || rhmi !== nextRhmi) return null;
+            const nextMain = resolveComponent(nextRhmi, 'MAIN');
+            if (!nextMain) {
+                log('warn', 'HMI MAIN component unavailable');
+                return null;
+            }
+            mainState = nextMain;
+            bindStackEvents(nextRhmi);
+
+            if (uiRhmi !== nextRhmi) {
+                const components = function (name) { return resolveComponent(nextRhmi, name); };
+                const hmiText = createHmiText();
+                const nextUi = createUi({
+                    components: components,
+                    hmiText: hmiText,
+                    locale: opts.locale || 'zh_CN',
+                    initialConfig: runtime && typeof runtime.getConfig === 'function' ?
+                        runtime.getConfig() : undefined,
+                    saveConfig: function (config) {
+                        return runtime ? runtime.saveConfig(config) : Promise.resolve();
+                    },
+                    onConfigChange: function (config) {
+                        return runtime ? runtime.applyConfig(config) : Promise.resolve();
+                    }
+                });
+                if (runtime && typeof runtime.attachUi === 'function') runtime.attachUi(nextUi);
+                ui = nextUi;
+                uiRhmi = nextRhmi;
+            }
+
+            return Promise.all(entryPoints.map(function (entry) {
+                return mapEntry(entry.uuid);
+            })).then(function () {
+                if (shutdownRequested || rhmi !== nextRhmi) return null;
+                hmiWired = true;
+                return flushPendingEntry().then(function () {
+                    return wireResult();
+                });
+            });
+        }).catch(function (err) {
+            log('error', 'wire HMI failed: ' + errorText(err));
+            if (rhmi === nextRhmi) hmiWired = false;
+            return null;
+        }).then(function (result) {
+            wiring = null;
+            wiringRhmi = null;
+            return result;
+        });
+
+        return wiring;
+    }
+
+    function watchHmi() {
+        if (hmiPolling || hmiWired || shutdownRequested) return;
+        hmiPolling = true;
+        let attempt = 0;
+
+        function poll() {
+            if (shutdownRequested || hmiWired) {
+                hmiPolling = false;
+                return Promise.resolve();
+            }
+            const found = app && app.rhmiApplication;
+            if (found && (found !== rhmi || !hmiWired)) {
+                return wireHmi(found).then(function () {
+                    if (shutdownRequested || hmiWired) {
+                        hmiPolling = false;
+                        return null;
+                    }
+                    return delayThenPoll();
+                });
+            }
+            return delayThenPoll();
+        }
+
+        function delayThenPoll() {
+            attempt += 1;
+            const delay = attempt > WAIT_ATTEMPTS ? 500 : WAIT_MS;
+            return Promise.resolve().then(function () {
+                return wait(delay);
+            }).then(function () {
+                return poll();
+            }, function (err) {
+                log('warn', 'waiting for HMI failed: ' + errorText(err));
+                if (shutdownRequested || hmiWired) {
+                    hmiPolling = false;
+                    return null;
+                }
+                return new Promise(function (resolve) {
+                    setTimeout(resolve, WAIT_MS);
+                }).then(function () {
+                    return poll();
+                });
+            });
+        }
+
+        poll().then(function () {
+            hmiPolling = false;
+        }, function (err) {
+            hmiPolling = false;
+            log('warn', 'HMI watcher stopped: ' + errorText(err));
+        });
+    }
+
+    function ensureHmi() {
+        if (shutdownRequested) return Promise.resolve(null);
+        const found = app && app.rhmiApplication;
+        if (!found) {
+            watchHmi();
+            return Promise.resolve(null);
+        }
+        if (found === rhmi && hmiWired) return Promise.resolve(wireResult());
+        return wireHmi(found).then(function (result) {
+            if (!hmiWired && !shutdownRequested) watchHmi();
+            return result;
+        });
+    }
+
+    function ensureInitialHmi() {
+        if (shutdownRequested) return Promise.resolve(null);
+        const existing = app && app.rhmiApplication;
+        if (existing) {
+            return wireHmi(existing).then(function (result) {
+                if (!hmiWired && !shutdownRequested) watchHmi();
+                return result;
+            });
+        }
+
+        log('warn', 'no HMI application yet after start: waiting briefly');
+        return Promise.resolve().then(function () {
+            return wait(WAIT_MS);
+        }).catch(function (err) {
+            log('warn', 'initial HMI wait failed: ' + errorText(err));
+        }).then(function () {
+            if (shutdownRequested) return null;
+            const found = app && app.rhmiApplication;
+            if (found) return wireHmi(found);
+            log('warn', 'HMI application not ready; continuing initialization in background');
+            watchHmi();
+            return null;
+        }).then(function (result) {
+            if (!hmiWired && !shutdownRequested) watchHmi();
+            return result;
+        });
+    }
+
+    function buildRuntimeOptions() {
+        const runtimeOptions = Object.assign({}, opts.runtimeOptions || {}, {
+            env: opts.env,
+            paths: opts.paths,
+            configDirs: opts.configDirs,
+            logger: logger
+        });
+        if (typeof runtimeOptions.oapSdk === 'undefined' && sdk) {
+            runtimeOptions.oapSdk = sdk;
+        }
+        if (typeof runtimeOptions.someipBuilders === 'undefined') {
+            if (typeof opts.someipBuilders !== 'undefined') {
+                runtimeOptions.someipBuilders = opts.someipBuilders;
+            } else if (oapSomeipBuilders) {
+                runtimeOptions.someipBuilders = oapSomeipBuilders;
+            }
+        }
+        if (typeof runtimeOptions.someip === 'undefined' && typeof opts.someip !== 'undefined') {
+            runtimeOptions.someip = opts.someip;
+        }
+        if (typeof runtimeOptions.app === 'undefined' && app) {
+            runtimeOptions.app = app;
+        }
+        return runtimeOptions;
+    }
+
+    function createRuntimeSafely() {
+        try {
+            runtime = runtimeFactory(buildRuntimeOptions());
+        } catch (err) {
+            runtime = null;
+            log('error', 'runtime create failed: ' + errorText(err));
+        }
+    }
+
+    function beginRuntime() {
+        if (!runtime || typeof runtime.start !== 'function') return Promise.resolve();
+        return withTimeout(Promise.resolve().then(function () {
+            return runtime.start();
+        }), hmiTimeoutMs, 'runtime.start').then(function () {
+            log('info', 'runtime started');
+        }, function (err) {
+            log('error', 'runtime start failed: ' + errorText(err));
+            throw err;
+        });
+    }
+
+    function initializeOnce() {
+        if (initializedPromise) return initializedPromise;
+        initializedPromise = withTimeout(Promise.resolve().then(function () {
+            if (app && typeof app.initialized === 'function') return app.initialized();
+            return null;
+        }), hmiTimeoutMs, 'app.initialized').then(function () {
+            log('info', 'initialized');
+        }, function (err) {
+            log('warn', 'app.initialized failed: ' + errorText(err));
+        }).then(function () {
+            initializedDone = true;
+            return flushPendingEntry();
+        });
+        return initializedPromise;
+    }
+
+    function startLifecycle() {
+        if (lifecyclePromise) return lifecyclePromise;
+        lifecyclePromise = Promise.resolve().then(function () {
+            if (shutdownRequested) return null;
+            return active();
+        }).then(function () {
+            if (shutdownRequested) return null;
+            createRuntimeSafely();
+            return ensureInitialHmi();
+        }).then(function () {
+            if (shutdownRequested) return null;
+            return beginRuntime();
+        }).then(function () {
+            if (shutdownRequested) return null;
+            return initializeOnce();
+        });
+        return lifecyclePromise;
+    }
+
+    function handleSdkInitialized() {
+        if (shutdownRequested) return;
+        log('info', 'SDK initialized event');
+        startLifecycle().catch(function (err) {
+            log('warn', 'lifecycle failed after initialized event: ' + errorText(err));
+        });
+    }
+
+    function handleEntryPointExecute(uuid) {
+        const id = uuid && typeof uuid === 'object' && uuid.uuid ? uuid.uuid : uuid;
+        if (!id || shutdownRequested) return;
+        pendingEntryUuid = id;
+        log('info', 'entry point execute: ' + id);
+        active();
+        notifyHmiVisible('registerHmiVisible');
+        ensureHmi();
+        if (initializedDone) flushPendingEntry();
+    }
+
+    function handleVisibilityChange(data) {
+        if (!data || shutdownRequested) return;
+        if (data.visible === false) {
+            notifyHmiVisible('unregisterHmiVisible');
+        } else if (data.visible === true) {
+            active();
+            notifyHmiVisible('registerHmiVisible');
+        }
+    }
+
+    function bindEvents() {
+        if (!app || typeof app.on !== 'function') return;
+        app.on('initialized', handleSdkInitialized);
+        app.on('appStatusProxyReady', active);
+        app.on('shutdown', function () {
+            log('info', 'shutdown requested');
+            shutdown(0);
+        });
+        app.on('entryPointExecute', handleEntryPointExecute);
+        app.on('changeVisibility', handleVisibilityChange);
+        app.on('error', function (err) {
+            log('warn', 'OnlineApp error: ' + errorText(err));
+        });
+    }
+
+    function makeResult() {
+        const result = {
+            app: app,
+            openEntry: openEntry,
+            shutdown: shutdown,
+            cleanup: cleanup
+        };
+        Object.defineProperty(result, 'runtime', {
+            enumerable: true,
+            get: function () { return runtime; }
+        });
+        Object.defineProperty(result, 'ui', {
+            enumerable: true,
+            get: function () { return ui; }
+        });
+        return result;
     }
 
     function run() {
-        if (app && typeof app.on === 'function') {
-            app.on('appStatusProxyReady', active);
-            app.on('shutdown', function () {
-                log('info', 'shutdown requested');
-                shutdown(0);
-            });
-        }
-
+        bindEvents();
         return Promise.resolve().then(function () {
             return app.start();
         }).then(function () {
-            return active();
+            if (shutdownRequested) return null;
+            return startLifecycle();
         }).then(function () {
-            return waitForHmi();
-        }).then(function (rhmi) {
-            if (!rhmi) log('error', 'HMI application unavailable after wait');
-            const runtimeOptions = Object.assign({}, opts.runtimeOptions || {}, {
-                env: opts.env,
-                paths: opts.paths,
-                configDirs: opts.configDirs,
-                logger: logger
-            });
-            if (typeof runtimeOptions.oapSdk === 'undefined' && sdk) {
-                runtimeOptions.oapSdk = sdk;
-            }
-            if (typeof runtimeOptions.someipBuilders === 'undefined') {
-                if (typeof opts.someipBuilders !== 'undefined') {
-                    runtimeOptions.someipBuilders = opts.someipBuilders;
-                } else if (oapSomeipBuilders) {
-                    runtimeOptions.someipBuilders = oapSomeipBuilders;
-                }
-            }
-            if (typeof runtimeOptions.someip === 'undefined' && typeof opts.someip !== 'undefined') {
-                runtimeOptions.someip = opts.someip;
-            }
-            if (typeof runtimeOptions.app === 'undefined' && app) {
-                runtimeOptions.app = app;
-            }
-            runtime = runtimeFactory(runtimeOptions);
-            return wireHmi(rhmi).then(function (wired) {
-                return Promise.resolve(runtime.start()).then(function () {
-                    if (app && typeof app.initialized === 'function') return app.initialized();
-                    return null;
-                }).then(function () {
-                    const lastEntry = app && typeof app.getLastExecutedEntryPointUuid === 'function' ?
-                        app.getLastExecutedEntryPointUuid() : null;
-                    const reason = app && app.startReason ? String(app.startReason) : '';
-                    if (lastEntry && START_REASONS.indexOf(reason) >= 0 && wired && wired.openEntry) {
-                        return wired.openEntry(lastEntry);
-                    }
-                    return null;
-                });
-            });
-        }).then(function () {
-            return {
-                app: app,
-                runtime: runtime,
-                ui: ui,
-                openEntry: openEntryFn,
-                shutdown: shutdown,
-                cleanup: cleanup
-            };
+            return makeResult();
         }).catch(function (err) {
-            log('error', 'start failed: ' + (err && err.message ? err.message : err));
-            return cleanup().then(function () { throw err; });
+            log('error', 'start failed: ' + errorText(err));
+            return cleanup().then(function () {
+                throw err;
+            });
         });
     }
 
@@ -404,6 +831,8 @@ module.exports = {
     START_REASONS: START_REASONS,
     WAIT_ATTEMPTS: WAIT_ATTEMPTS,
     WAIT_MS: WAIT_MS,
+    HMI_TIMEOUT_MS: HMI_TIMEOUT_MS,
+    loadEntryPoints: loadEntryPoints,
     loadEntryUuids: loadEntryUuids,
     startApp: startApp,
     main: main

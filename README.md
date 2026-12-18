@@ -58,7 +58,7 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 
 ## 发布到 mgu-store
 
-发布包由 `npm run package:release` 生成到 `dist/`。mgu-store 来源类型必须选择 **Releases**，并在 GitHub 创建标签和名称均为 `catalog` 的 Release，上传两个 tgz 和 `catalog.json`。完整步骤见 `docs/PUBLISHING.md`。
+发布包由 `npm run package:release` 生成到 `dist/`。mgu-store 来源类型必须选择 **Releases**，并在 GitHub 创建标签和名称均为 `catalog` 的 Release，上传两个 tgz、`sideview-dual-tool.png` 和 `catalog.json`。完整步骤见 `docs/PUBLISHING.md`。
 
 发布前必须在 Ubuntu 18.04 amd64 执行 `make -C native/receiver receiver`；没有真实 receiver 二进制时，发布脚本会拒绝生成资产。
 
@@ -81,6 +81,9 @@ mgu-store 需要读取当前 Release：
 - 资产：`catalog.json`
 - 资产：`sideview-dual-tool@0.1.3.tgz`
 - 资产：`sideview_dual@0.1.3.tgz`
+- 资产：`sideview-dual-tool.png`（receiver 工具图标，PNG，最大 128 KiB）
+
+打包脚本会把应用图标复制为 `sideview-dual-tool.png`，并在 `catalog.json` 的工具组件中写入 `icon` 和 `iconSha256`；上传脚本会校验本地资产并按工具包、应用包、工具图标、`catalog.json` 的顺序上传。
 
 添加源后，在商店安装 `sideview_dual`（显示名 Side View Dual）。`catalog.json` 中 `sideview_dual` 依赖工具 `sideview-dual-tool`，所以 mgu-store 会先安装工具，再安装应用。工具包含 receiver、bridge helper 和 systemd units；应用包含 OAP 程序和 ID7 HMI 资源。
 
@@ -91,7 +94,7 @@ mgu-store 需要读取当前 Release：
 1. 来源类型是否为 **Releases**，不是 Branch/Tags。
 2. 仓库地址是否为 `zhangwk/idrive7-mgu-sideview-dual`。
 3. Release `catalog` 是否存在且未设为 draft/prerelease。
-4. Release 中是否有 `catalog.json` 和两个 tgz 资产。
+4. Release 中是否有 `catalog.json`、两个 tgz 和 `sideview-dual-tool.png` 资产。
 5. mgu-store 是否已刷新源索引。
 
 ## 使用说明
