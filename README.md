@@ -58,9 +58,21 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 
 ## 发布到 mgu-store
 
-发布包由 `npm run package:release` 生成到 `dist/`。mgu-store 来源类型必须选择 **Releases**，并在 GitHub 创建标签和名称均为 `catalog` 的 Release，上传两个 tgz、`sideview-dual-tool.png` 和 `catalog.json`。完整步骤见 `docs/PUBLISHING.md`。
+发布包由 `npm run package:release` 生成到 `dist/`。本项目采用“版本 Release + `catalog` 索引”：
 
-发布前必须在 Ubuntu 18.04 amd64 执行 `make -C native/receiver receiver`；没有真实 receiver 二进制时，发布脚本会拒绝生成资产。
+- 每次版本更新新增独立的 `vX.Y.Z` Release，保存两个 tgz、`sideview-dual-tool.png`、`catalog.json`，并使用 `CHANGELOG.md` 对应版本小节作为更新记录；旧版本 Release 保留，不覆盖。
+- 固定的 `catalog` Release 只保存 mgu-store 索引：`catalog.json` 和工具图标。每次发布刷新该索引，`catalog.json` 中的安装包下载地址指向当前 `vX.Y.Z` Release。
+- mgu-store 来源类型必须选择 **Releases**，不要选择 Branch/Tags。完整步骤见 `docs/PUBLISHING.md`。
+
+发布前必须同步提升 `package.json`、`app/package/package.json`、`app/package/rhmiData/application.json` 和 `component.json` 的版本号，补充 `CHANGELOG.md`，并在 Ubuntu 18.04 amd64 执行 `make -C native/receiver receiver`。随后运行：
+
+```sh
+npm run package:release
+python3 tools/upload-release.py --check
+python3 tools/upload-release.py
+```
+
+最后一个命令需要 `GITHUB_TOKEN` 或 `GH_TOKEN`，未设置时会不回显地提示输入；token 不得写入仓库、日志或提交信息。没有真实 receiver 二进制时，打包脚本会拒绝生成资产。
 
 ## 添加方法（mgu-store）
 
@@ -70,20 +82,17 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 zhangwk/idrive7-mgu-sideview-dual
 ```
 
-来源类型必须选择 **Releases**，不要选择 Branch/Tags。本项目不使用 Branch/Tags 布局，仓库根目录没有 `mgu-repo.json`；应用目录来自 Release `catalog` 中的 `catalog.json`。
+来源类型必须选择 **Releases**，不要选择 Branch/Tags。本项目不使用 Branch/Tags 布局，仓库根目录没有 `mgu-repo.json`；mgu-store 从 Release `catalog` 中的 `catalog.json` 读取应用目录，再按其中的 URL 从对应的 `vX.Y.Z` Release 下载安装包。
 
 当前仓库是 public，正常添加源不需要 GitHub token。如果以后改成 private，token 只能保存在 mgu-store 的运行环境中，不要写入仓库、日志、回答或提交信息。
 
-mgu-store 需要读取当前 Release：
+mgu-store 需要读取当前发布：
 
-- Release tag：`catalog`
-- Release name：`catalog`
-- 资产：`catalog.json`
-- 资产：`sideview-dual-tool@0.1.4.tgz`
-- 资产：`sideview_dual@0.1.4.tgz`
-- 资产：`sideview-dual-tool.png`（receiver 工具图标，PNG，最大 128 KiB）
+- 索引 Release：tag 和名称均为 `catalog`，只包含 `catalog.json` 和 `sideview-dual-tool.png`。
+- 当前版本 Release：tag 和名称均为 `v0.1.4`，包含 `sideview-dual-tool@0.1.4.tgz`、`sideview_dual@0.1.4.tgz`、`sideview-dual-tool.png`、`catalog.json` 和来自 `CHANGELOG.md` 的更新记录。
+- `catalog.json` 中两个组件的 `artifact.url` 分别指向 `https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/v0.1.4/<asset>`。
 
-打包脚本会把应用图标复制为 `sideview-dual-tool.png`，并在 `catalog.json` 的工具组件中写入 `icon` 和 `iconSha256`；上传脚本会校验本地资产并按工具包、应用包、工具图标、`catalog.json` 的顺序上传。
+打包脚本会把应用图标复制为 `sideview-dual-tool.png`，并在 `catalog.json` 的工具组件中写入 `icon` 和 `iconSha256`。上传脚本会先创建或更新当前 `vX.Y.Z` Release 并上传完整资产，再刷新 `catalog` 索引 Release（只保留工具图标和 `catalog.json`），最后回读校验 tag、发布状态、资产列表、大小、SHA-256 和更新记录。
 
 添加源后，在商店安装 `sideview_dual`（显示名 Side View Dual）。`catalog.json` 中 `sideview_dual` 依赖工具 `sideview-dual-tool`，所以 mgu-store 会先安装工具，再安装应用。工具包含 receiver、bridge helper 和 systemd units；应用包含 OAP 程序和 ID7 HMI 资源。
 
@@ -93,8 +102,8 @@ mgu-store 需要读取当前 Release：
 
 1. 来源类型是否为 **Releases**，不是 Branch/Tags。
 2. 仓库地址是否为 `zhangwk/idrive7-mgu-sideview-dual`。
-3. Release `catalog` 是否存在且未设为 draft/prerelease。
-4. Release 中是否有 `catalog.json`、两个 tgz 和 `sideview-dual-tool.png` 资产。
+3. Release `catalog` 是否存在且未设为 draft/prerelease，是否包含 `catalog.json` 和 `sideview-dual-tool.png`。
+4. `catalog.json` 中的 `artifact.url` 是否指向当前 `v0.1.4` Release，且该版本 Release 已发布并包含两个 tgz。
 5. mgu-store 是否已刷新源索引。
 
 ## 使用说明

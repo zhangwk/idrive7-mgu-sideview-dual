@@ -9,7 +9,10 @@ const DEPLOYMENT = path.join(ROOT, 'docs', 'deployment.md');
 const ACCEPTANCE = path.join(ROOT, 'docs', 'vehicle-acceptance.md');
 const PUBLISHING = path.join(ROOT, 'docs', 'PUBLISHING.md');
 const README = path.join(ROOT, 'README.md');
+const CHANGELOG = path.join(ROOT, 'CHANGELOG.md');
 const SPEC = path.join(ROOT, 'docs', 'superpowers', 'specs', '2026-12-16-sideview-dual-design.md');
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+const VERSION_TAG = 'v' + VERSION;
 
 function read(file) {
     assert.strictEqual(fs.existsSync(file), true, 'missing ' + file);
@@ -29,6 +32,7 @@ module.exports = async function run() {
     const acceptance = read(ACCEPTANCE);
     const publishing = read(PUBLISHING);
     const readme = read(README);
+    const changelog = read(CHANGELOG);
     const spec = read(SPEC);
 
     [
@@ -76,15 +80,34 @@ module.exports = async function run() {
         '不要选择 Branch/Tags',
         'make -C native/receiver receiver',
         'npm run package:release',
+        'python3 tools/upload-release.py --check',
+        'python3 tools/upload-release.py',
+        'CHANGELOG.md',
+        '版本 Release',
+        '`catalog` 索引',
         'catalog.json',
-        'sideview-dual-tool@0.1.4.tgz',
-        'sideview_dual@0.1.4.tgz',
+        VERSION_TAG,
+        'releases/download/' + VERSION_TAG + '/',
+        'sideview-dual-tool@' + VERSION + '.tgz',
+        'sideview_dual@' + VERSION + '.tgz',
         'sideview-dual-tool.png',
-        '"sideview-dual-tool": "0.1.4"',
+        '"sideview-dual-tool": "' + VERSION + '"',
         '公共仓库无需 token'
     ].forEach(function (value) {
         has(publishing, value, 'publishing guide');
     });
+    hasNot(publishing, 'releases/download/catalog/', 'publishing guide old catalog package URL');
+    hasNot(publishing, '只发布预构建的 catalog 资产', 'publishing guide old release layout');
+    has(publishing, '旧版本 Release 保留', 'publishing guide version history');
+    has(publishing, '每次版本更新新增独立的', 'publishing guide versioned release rule');
+
+    has(changelog, '## [' + VERSION + '] - ', 'changelog current version heading');
+    const changelogStart = changelog.indexOf('## [' + VERSION + '] - ');
+    const changelogRest = changelog.slice(changelogStart);
+    const nextVersion = changelogRest.indexOf('\n## ', 1);
+    const changelogSection = nextVersion >= 0 ? changelogRest.slice(0, nextVersion) : changelogRest;
+    assert.ok(changelogSection.replace(/^##[^\n]*\n/, '').trim().length > 0,
+        'changelog current version section must not be empty');
     const startup = deployment.slice(orderStart, orderEnd);
     const receiverPos = startup.indexOf('receiver systemd');
     const bridgePos = startup.indexOf('bridge helper');
@@ -167,12 +190,18 @@ module.exports = async function run() {
         '给 AI Agent 的提示',
         '来源类型必须选择 **Releases**',
         '不要选择 Branch/Tags',
+        '版本 Release',
+        '`catalog` 索引',
+        'CHANGELOG.md',
+        VERSION_TAG,
+        'releases/download/' + VERSION_TAG + '/',
         '<dataDir>/control.sock',
         '/dev/shm/sideview-dual/ctl.sock',
         '/var/opt/sideview-dual-tool/current/'
     ].forEach(function (value) {
         has(readme, value, 'README');
     });
+    hasNot(readme, 'releases/download/catalog/', 'README old catalog package URL');
 
     [
         '<dataDir>/control.sock',
@@ -192,6 +221,7 @@ module.exports = async function run() {
     [
         '/var/opt/sideview-dual/',
         '/run/sideview-dual/',
+        'releases/download/catalog/',
         '0.1.3',
         'ExecStopPost='
     ].forEach(function (token) {

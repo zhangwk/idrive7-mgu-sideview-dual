@@ -8,7 +8,8 @@ const zlib = require('zlib');
 const MTIME = Math.floor(Date.UTC(2026, 9, 18) / 1000);
 const GZIP_OS_BYTE = 9;
 const GZIP_OS_UNIX = 3;
-const RELEASE_BASE = 'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/catalog/';
+const RELEASE_ROOT = 'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/';
+const RELEASE_TAG_PREFIX = 'v';
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const MGU_HMI = ['ID7'];
 const TOOL_ID = 'sideview-dual-tool';
@@ -323,12 +324,20 @@ function buildAppArtifact(root) {
     return tgz(entries, MTIME);
 }
 
-function artifactInfo(name, data) {
+function releaseTag(version) {
+    return RELEASE_TAG_PREFIX + version;
+}
+
+function releaseBase(version) {
+    return RELEASE_ROOT + releaseTag(version) + '/';
+}
+
+function artifactInfo(name, data, version) {
     return {
         name: name,
         size: data.length,
         sha256: sha256(data),
-        url: RELEASE_BASE + name
+        url: releaseBase(version) + name
     };
 }
 
@@ -372,7 +381,7 @@ function packageRelease(options) {
                 title: component.title || component.id,
                 description: component.description || '',
                 version: version,
-                artifact: artifactInfo(toolName, toolData),
+                artifact: artifactInfo(toolName, toolData, version),
                 icon: TOOL_ICON_NAME,
                 iconSha256: toolIconSha256,
                 uninstallable: true,
@@ -384,7 +393,7 @@ function packageRelease(options) {
                 title: 'Side View Dual',
                 description: appPkg.description || '',
                 version: version,
-                artifact: artifactInfo(appName, appData),
+                artifact: artifactInfo(appName, appData, version),
                 requires: {},
                 uninstallable: true,
                 mguHmi: MGU_HMI.slice()
@@ -408,6 +417,7 @@ function packageRelease(options) {
         root: root,
         distDir: distDir,
         version: version,
+        releaseTag: releaseTag(version),
         toolArtifact: toolFile,
         appArtifact: appFile,
         toolIcon: toolIconFile,
@@ -422,6 +432,8 @@ module.exports = {
     untar: untar,
     validateReceiver: validateReceiver,
     validateIcon: validateIcon,
+    releaseTag: releaseTag,
+    releaseBase: releaseBase,
     packageRelease: packageRelease
 };
 

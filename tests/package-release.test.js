@@ -161,6 +161,11 @@ module.exports = async function run() {
         assert.strictEqual(path.basename(result.appArtifact), appName);
         assert.strictEqual(path.basename(result.toolIcon), ICON_NAME);
         assert.strictEqual(path.basename(result.catalog), 'catalog.json');
+        assert.strictEqual(result.releaseTag, 'v' + VERSION);
+        assert.strictEqual(releaseModule.releaseTag(VERSION), 'v' + VERSION);
+        assert.strictEqual(releaseModule.releaseBase(VERSION),
+            'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/v' +
+            VERSION + '/');
 
         const toolData = fs.readFileSync(result.toolArtifact);
         const appData = fs.readFileSync(result.appArtifact);
@@ -203,8 +208,8 @@ module.exports = async function run() {
             assert.strictEqual(component.artifact.size, data.length);
             assert.strictEqual(component.artifact.sha256, sha256(data));
             assert.strictEqual(component.artifact.url,
-                'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/catalog/' +
-                component.artifact.name);
+                'https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/v' +
+                VERSION + '/' + component.artifact.name);
         });
         assert.strictEqual(catalog.components[0].icon, ICON_NAME);
         assert.strictEqual(catalog.components[0].iconSha256, sha256(toolIconData));
