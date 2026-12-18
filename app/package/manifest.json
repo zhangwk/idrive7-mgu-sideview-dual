@@ -1,5 +1,6 @@
 {
   "proxies": {
+    "de.bmw.infotainment.certification.Certification": "*",
     "de.bmw.infotainment.hmi.entrypoint.EntryPoint": "*",
     "de.bmw.infotainment.hmi.entrypoint.EntryPointManager": "*",
     "de.bmw.infotainment.hmi.remote.RemoteHmi": "*",

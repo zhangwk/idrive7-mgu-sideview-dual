@@ -8,8 +8,12 @@ const zlib = require('zlib');
 
 const SIZE = 140;
 const SAMPLES = 4;
-const WHITE = [235, 238, 242];
-const CYAN = [80, 205, 255];
+const TILE = { cx: 70, cy: 70, halfW: 68, halfH: 68, radius: 30 };
+const FRAME = { cx: 70, cy: 70, halfW: 42, halfH: 31, radius: 10, width: 4.5 };
+const DIVIDER = { cx: 70, cy: 70, halfW: 2.4, halfH: 26.5, radius: 2.4 };
+const BACKGROUND = [10, 24, 46];
+const WHITE = [245, 250, 255];
+const CYAN = [48, 208, 242];
 
 let crcTable = null;
 
@@ -71,61 +75,72 @@ function insideRoundedRect(x, y, cx, cy, halfW, halfH, radius) {
     return outside + Math.min(Math.max(dx, dy), 0) <= radius;
 }
 
-function insideTriangle(x, y, ax, ay, bx, by, cx, cy) {
-    function sign(px, py, qx, qy, rx, ry) {
-        return (px - rx) * (qy - ry) - (qx - rx) * (py - ry);
-    }
-    const d1 = sign(x, y, ax, ay, bx, by);
-    const d2 = sign(x, y, bx, by, cx, cy);
-    const d3 = sign(x, y, cx, cy, ax, ay);
-    const neg = (d1 < 0) || (d2 < 0) || (d3 < 0);
-    const pos = (d1 > 0) || (d2 > 0) || (d3 > 0);
-    return !(neg && pos);
-}
-
 function sample(x, y) {
-    if (insideTriangle(x, y, 29, 70, 50, 57, 50, 83)) return WHITE;
-    if (insideTriangle(x, y, 111, 70, 90, 57, 90, 83)) return WHITE;
-    if (insideRoundedRect(x, y, 70, 70, 15, 28, 8)) return WHITE;
-    if (insideRoundedRect(x, y, 53, 62, 7, 5, 3)) return WHITE;
-    if (insideRoundedRect(x, y, 87, 62, 7, 5, 3)) return WHITE;
-    if (insideRoundedRect(x, y, 50, 70, 6, 2, 2)) return CYAN;
-    if (insideRoundedRect(x, y, 90, 70, 6, 2, 2)) return CYAN;
-    if (insideRoundedRect(x, y, 70, 68, 8, 14, 4)) return CYAN;
-    if (insideRoundedRect(x, y, 70, 90, 5, 3, 2)) return CYAN;
-    return null;
+    if (!insideRoundedRect(x, y, TILE.cx, TILE.cy, TILE.halfW, TILE.halfH, TILE.radius)) {
+        return null;
+    }
+
+    if (insideRoundedRect(x, y, DIVIDER.cx, DIVIDER.cy,
+        DIVIDER.halfW, DIVIDER.halfH, DIVIDER.radius)) {
+        return CYAN;
+    }
+
+    const outer = insideRoundedRect(x, y, FRAME.cx, FRAME.cy,
+        FRAME.halfW, FRAME.halfH, FRAME.radius);
+    const inner = insideRoundedRect(x, y, FRAME.cx, FRAME.cy,
+        FRAME.halfW - FRAME.width, FRAME.halfH - FRAME.width,
+        Math.max(0, FRAME.radius - FRAME.width));
+    if (outer && !inner) return WHITE;
+
+    return BACKGROUND;
 }
 
 function generate() {
     const pixels = Buffer.alloc(SIZE * SIZE * 4);
+    const samples = SAMPLES * SAMPLES;
     for (let y = 0; y < SIZE; y += 1) {
         for (let x = 0; x < SIZE; x += 1) {
-            let white = 0;
-            let cyan = 0;
+            let red = 0;
+            let green = 0;
+            let blue = 0;
+            let alpha = 0;
             for (let sy = 0; sy < SAMPLES; sy += 1) {
                 for (let sx = 0; sx < SAMPLES; sx += 1) {
                     const px = x + (sx + 0.5) / SAMPLES;
                     const py = y + (sy + 0.5) / SAMPLES;
                     const color = sample(px, py);
-                    if (color === WHITE) white += 1;
-                    else if (color === CYAN) cyan += 1;
+                    if (!color) continue;
+                    red += color[0];
+                    green += color[1];
+                    blue += color[2];
+                    alpha += 1;
                 }
             }
-            const alpha = Math.round(((white + cyan) * 255) / (SAMPLES * SAMPLES));
             if (!alpha) continue;
-            const color = cyan > white ? CYAN : WHITE;
             const offset = (y * SIZE + x) * 4;
-            pixels[offset] = color[0];
-            pixels[offset + 1] = color[1];
-            pixels[offset + 2] = color[2];
-            pixels[offset + 3] = alpha;
+            pixels[offset] = Math.round(red / alpha);
+            pixels[offset + 1] = Math.round(green / alpha);
+            pixels[offset + 2] = Math.round(blue / alpha);
+            pixels[offset + 3] = Math.round((alpha * 255) / samples);
         }
     }
     return encodePng(SIZE, SIZE, pixels);
 }
 
+function mkdirp(dir) {
+    if (fs.existsSync(dir)) return;
+    const parent = path.dirname(dir);
+    if (parent && parent !== dir) mkdirp(parent);
+    try {
+        fs.mkdirSync(dir, 0o755);
+    } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
+        if (!fs.statSync(dir).isDirectory()) throw new Error(dir + ' is not a directory');
+    }
+}
+
 const output = process.argv[2] || path.join(__dirname, '..', 'app', 'package',
     'rhmiData', 'variantGroups', 'Common', 'images', 'sideview_dual_icon.png');
-fs.mkdirSync(path.dirname(output), { recursive: true });
+mkdirp(path.dirname(output));
 fs.writeFileSync(output, generate());
 console.log('wrote ' + path.relative(process.cwd(), output));

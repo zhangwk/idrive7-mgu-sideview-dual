@@ -7,6 +7,8 @@ function createHarness(options) {
     const opts = options || {};
     const components = {};
     const texts = [];
+    const failures = opts.failBind || {};
+    const onCalls = {};
     const componentNames = [
         'MAIN_STATUS',
         'BTN_MGU',
@@ -28,6 +30,11 @@ function createHarness(options) {
             name: name,
             handlers: handlers,
             on: function (event, handler) {
+                onCalls[name] = (onCalls[name] || 0) + 1;
+                if (failures[name] > 0) {
+                    failures[name] -= 1;
+                    throw new Error('bind failed for ' + name);
+                }
                 handlers[event] = handler;
             },
             off: function (event, handler) {
@@ -53,7 +60,7 @@ function createHarness(options) {
         saveConfig: opts.saveConfig,
         onConfigChange: opts.onConfigChange
     });
-    return { components: components, texts: texts, ui: ui };
+    return { components: components, texts: texts, ui: ui, onCalls: onCalls };
 }
 
 function writeFor(texts, name) {
@@ -61,6 +68,11 @@ function writeFor(texts, name) {
 }
 
 module.exports = async function run() {
+    assert.strictEqual(uiModule.resolveLocale('en'), 'en_US');
+    assert.strictEqual(uiModule.resolveLocale('en_GB'), 'en_US');
+    assert.strictEqual(uiModule.resolveLocale('en_AU'), 'en_US');
+    assert.strictEqual(uiModule.resolveLocale('zh_CN'), 'zh_CN');
+
     const renderHarness = createHarness({ locale: 'en_US' });
     const rendered = await renderHarness.ui.render({
         state: 'ACTIVE',
@@ -266,6 +278,28 @@ module.exports = async function run() {
     bound.ui.unbind();
     assert.strictEqual(bound.ui.snapshot().bound, 0);
     assert.strictEqual(bound.components.BTN_MGU.handlers.action, undefined);
+
+    const retry = createHarness({
+        locale: 'en_GB',
+        failBind: { BTN_SAVE: 1 }
+    });
+    retry.ui.bind();
+    assert.strictEqual(retry.ui.snapshot().bound, uiModule.BUTTON_NAMES.length - 1);
+    assert.strictEqual(retry.components.BTN_MGU.handlers.action instanceof Function, true,
+        'one failed button must not prevent other buttons from binding');
+    assert.strictEqual(retry.components.BTN_SAVE.handlers.action, undefined);
+    retry.ui.bind();
+    assert.strictEqual(retry.ui.snapshot().bound, uiModule.BUTTON_NAMES.length,
+        'a later bind must retry only the previously failed button');
+    assert.strictEqual(retry.components.BTN_SAVE.handlers.action instanceof Function, true);
+    retry.ui.bind();
+    assert.strictEqual(retry.ui.snapshot().bound, uiModule.BUTTON_NAMES.length,
+        'repeated bind must not duplicate buttons');
+    assert.strictEqual(retry.onCalls.BTN_MGU, 1, 'bound buttons must not be attached twice');
+    assert.strictEqual(retry.onCalls.BTN_SAVE, 2, 'failed button must be retried once');
+    retry.ui.unbind();
+    assert.strictEqual(retry.ui.snapshot().bound, 0);
+    assert.strictEqual(retry.components.BTN_SAVE.handlers.action, undefined);
 
     const chinese = createHarness({ locale: 'zh_CN' });
     await chinese.ui.render({

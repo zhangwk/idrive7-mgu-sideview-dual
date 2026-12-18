@@ -28,7 +28,7 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 
 - **OAP / Node.js**
   - 目标主机 Node.js `>=8.7.0`，用于 OAP 应用和 bridge helper。
-  - `oap-sdk` 和 `oap-sdk/src/someip/someipBuilders` 由目标 OAP 运行时提供，不打包进本仓库产物。
+  - 应用在 `app/package/package.json` 中声明 `"oap-sdk": "24.10.2"`，由车机 OAP 部署环境（`mgu-deploy`）从已有应用注入，不打包进本仓库 tgz；应用代码从 `oap-sdk` 导出对象读取 `someipBuilders`，不依赖内部文件路径。
   - 应用依赖 OAP 的 HMI、生命周期、资源包服务，`ICAM2Proxy` instance `1`（包括 `cameraProxyState`、`streamInfo` 属性订阅），以及 `de.bmw.body.Light` instance `1`。
 
 - **必须保留的公共服务**
@@ -89,8 +89,8 @@ zhangwk/idrive7-mgu-sideview-dual
 mgu-store 需要读取当前发布：
 
 - 索引 Release：tag 和名称均为 `catalog`，只包含 `catalog.json` 和 `sideview-dual-tool.png`。
-- 当前版本 Release：tag 和名称均为 `v0.1.4`，包含 `sideview-dual-tool@0.1.4.tgz`、`sideview_dual@0.1.4.tgz`、`sideview-dual-tool.png`、`catalog.json` 和来自 `CHANGELOG.md` 的更新记录。
-- `catalog.json` 中两个组件的 `artifact.url` 分别指向 `https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/v0.1.4/<asset>`。
+- 当前版本 Release：tag 和名称均为 `v0.1.5`，包含 `sideview-dual-tool@0.1.5.tgz`、`sideview_dual@0.1.5.tgz`、`sideview-dual-tool.png`、`catalog.json` 和来自 `CHANGELOG.md` 的更新记录；旧版本 Release 保留。
+- `catalog.json` 中两个组件的 `artifact.url` 分别指向 `https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/v0.1.5/<asset>`。
 
 打包脚本会把应用图标复制为 `sideview-dual-tool.png`，并在 `catalog.json` 的工具组件中写入 `icon` 和 `iconSha256`。上传脚本会先创建或更新当前 `vX.Y.Z` Release 并上传完整资产，再刷新 `catalog` 索引 Release（只保留工具图标和 `catalog.json`），最后回读校验 tag、发布状态、资产列表、大小、SHA-256 和更新记录。
 
@@ -103,7 +103,7 @@ mgu-store 需要读取当前发布：
 1. 来源类型是否为 **Releases**，不是 Branch/Tags。
 2. 仓库地址是否为 `zhangwk/idrive7-mgu-sideview-dual`。
 3. Release `catalog` 是否存在且未设为 draft/prerelease，是否包含 `catalog.json` 和 `sideview-dual-tool.png`。
-4. `catalog.json` 中的 `artifact.url` 是否指向当前 `v0.1.4` Release，且该版本 Release 已发布并包含两个 tgz。
+4. `catalog.json` 中的 `artifact.url` 是否指向当前 `v0.1.5` Release，且该版本 Release 已发布并包含两个 tgz。
 5. mgu-store 是否已刷新源索引。
 
 ## 使用说明

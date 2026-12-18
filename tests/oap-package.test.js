@@ -2,6 +2,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 
 const ROOT = path.join(__dirname, '..');
 const PACKAGE = path.join(ROOT, 'app', 'package');
@@ -49,15 +50,52 @@ function stateSids() {
     ];
 }
 
+function decodeRgbaPng(buffer) {
+    assert.strictEqual(buffer.slice(0, 8).toString('hex'), '89504e470d0a1a0a');
+    let offset = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 0;
+    let colorType = 0;
+    const idat = [];
+    while (offset < buffer.length) {
+        const length = buffer.readUInt32BE(offset);
+        const type = buffer.toString('ascii', offset + 4, offset + 8);
+        const data = buffer.slice(offset + 8, offset + 8 + length);
+        if (type === 'IHDR') {
+            width = data.readUInt32BE(0);
+            height = data.readUInt32BE(4);
+            bitDepth = data[8];
+            colorType = data[9];
+        } else if (type === 'IDAT') {
+            idat.push(data);
+        }
+        offset += 12 + length;
+    }
+    assert.strictEqual(bitDepth, 8);
+    assert.strictEqual(colorType, 6);
+    const raw = zlib.inflateSync(Buffer.concat(idat));
+    const pixels = Buffer.alloc(width * height * 4);
+    const stride = 1 + width * 4;
+    for (let y = 0; y < height; y += 1) {
+        const row = y * stride;
+        assert.strictEqual(raw[row], 0, 'icon PNG must use filter 0');
+        raw.copy(pixels, y * width * 4, row + 1, row + stride);
+    }
+    return { width: width, height: height, pixels: pixels };
+}
+
 module.exports = async function run() {
     const required = [
         'package.json',
+        'npm-shrinkwrap.json',
         'manifest.json',
         'permissions.json',
         'rhmiData/application.json',
         'rhmiData/uiDescriptions/ID7/application.xml',
         'rhmiData/uiDescriptions/ID7/uiDescription.json',
         'rhmiData/variantGroups/Common/texts/en_US.json',
+        'rhmiData/variantGroups/Common/texts/en_GB.json',
         'rhmiData/variantGroups/Common/texts/zh_CN.json',
         'rhmiData/variantGroups/Common/images/sideview_dual_icon.png',
         'javascript/app.js'
@@ -72,11 +110,20 @@ module.exports = async function run() {
     assert.strictEqual(pkg.license, 'MIT');
     assert.strictEqual(pkg.engines.node, '>=8.7.0');
     assert.deepStrictEqual(pkg.mguHmi, ['ID7']);
+    assert.strictEqual(pkg.dependencies['oap-sdk'], '24.10.2');
     assert.strictEqual(pkg.oapAppSettings.loggingId, 'SDVL');
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(pkg, 'mguAppStartType'), false);
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(pkg, 'mguLocalOnly'), false);
+    const shrinkwrap = readJson('npm-shrinkwrap.json');
+    assert.strictEqual(shrinkwrap.name, 'sideview_dual');
+    assert.strictEqual(shrinkwrap.version, pkg.version);
+    assert.strictEqual(shrinkwrap.lockfileVersion, 1);
+    assert.deepStrictEqual(shrinkwrap.dependencies, {});
 
     const manifest = readJson('manifest.json');
     const manifestText = JSON.stringify(manifest);
     assert.strictEqual(manifestText.indexOf('Vehicle2'), -1);
+    assert.strictEqual(manifest.proxies['de.bmw.infotainment.certification.Certification'], '*');
     const icam = manifest.proxies['de.bmw.infotainment.video.cameraproxy.ICAM2Proxy'];
     assert.ok(icam);
     assert.strictEqual(icam.instances, '1');
@@ -95,7 +142,7 @@ module.exports = async function run() {
     const application = readJson('rhmiData/application.json');
     assert.strictEqual(application.application.uuid, '79443fa3-f8e5-4715-b0ab-ff33e72f8ca3');
     assert.strictEqual(application.application.name, 'sideview_dual');
-    assert.strictEqual(application.application.defaultLanguage, 'en_US');
+    assert.strictEqual(application.application.defaultLanguage, 'en_GB');
     assert.strictEqual(application.application.stringBundleUuid, 'c97c5baa-ecae-4863-957e-4727a0d09f31');
     assert.strictEqual(application.application.resourceBundleUuid, '4d8912af-65d8-43d9-a9e4-4d00d09ba751');
     assert.strictEqual(application.application.entryPoints.length, 1);
@@ -104,6 +151,7 @@ module.exports = async function run() {
     assert.strictEqual(entry.uuid, 'da939832-d6f2-42d4-82b2-1330f9dce687');
     assert.strictEqual(entry.textId, 'SID_SIDEDUAL_TITLE');
     assert.strictEqual(entry.icon, 'sideview_dual_icon.png');
+    assert.strictEqual(entry.availability, 'ENABLED');
     assert.strictEqual(application.application.variantGroups[0].resourcesPath,
         './variantGroups/Common/images');
     const icon = fs.readFileSync(path.join(PACKAGE,
@@ -112,6 +160,16 @@ module.exports = async function run() {
     assert.strictEqual(icon.readUInt32BE(16), 140);
     assert.strictEqual(icon.readUInt32BE(20), 140);
     assert.strictEqual(icon[25], 6);
+    const decoded = decodeRgbaPng(icon);
+    assert.strictEqual(decoded.width, 140);
+    assert.strictEqual(decoded.height, 140);
+    assert.strictEqual(decoded.pixels[3], 0, 'icon corner must be transparent');
+    const topCenter = (10 * 140 + 70) * 4;
+    assert.deepStrictEqual(Array.prototype.slice.call(decoded.pixels, topCenter, topCenter + 4),
+        [10, 24, 46, 255]);
+    const divider = (70 * 140 + 70) * 4;
+    assert.deepStrictEqual(Array.prototype.slice.call(decoded.pixels, divider, divider + 4),
+        [48, 208, 242, 255]);
 
     const permissions = readJson('permissions.json');
     assert.strictEqual(permissions.masterAccessTable.length, 15);
@@ -123,7 +181,17 @@ module.exports = async function run() {
 
     const xml = readText('rhmiData/uiDescriptions/ID7/application.xml');
     assert.ok(xml.indexOf('id="1"') >= 0);
-    assert.ok(xml.indexOf('name="MAIN"') >= 0);
+    assert.ok(xml.indexOf('widget="LT_State_Wide"') >= 0);
+    assert.ok(xml.indexOf('widget="LT_Button_1Row"') >= 0);
+    assert.strictEqual(xml.indexOf('LT_State_Laptimer'), -1);
+    assert.strictEqual(xml.indexOf('LT_Button_1Row_Laptimer'), -1);
+    const containerTag = xml.slice(xml.indexOf('<container'), xml.indexOf('>', xml.indexOf('<container')) + 1);
+    assert.strictEqual(containerTag.indexOf('name="MAIN"'), -1,
+        'XML container must not declare a name; uiDescription.json owns MAIN');
+    const titlebar = xml.indexOf('name="Titlebar"');
+    const list = xml.indexOf('name="List"');
+    assert.ok(titlebar >= 0);
+    assert.ok(list > titlebar, 'Titlebar must precede List');
     [2, 5, 6, 7, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22].forEach(function (id) {
         assert.ok(xml.indexOf('id="' + id + '"') >= 0, 'missing xml component ' + id);
     });
@@ -155,7 +223,10 @@ module.exports = async function run() {
 
     const staticIds = staticSids();
     const stateIds = stateSids();
-    ['en_US.json', 'zh_CN.json'].forEach(function (name) {
+    const enUs = readJson('rhmiData/variantGroups/Common/texts/en_US.json');
+    const enGb = readJson('rhmiData/variantGroups/Common/texts/en_GB.json');
+    assert.deepStrictEqual(enGb, enUs, 'en_GB must match en_US');
+    ['en_US.json', 'en_GB.json', 'zh_CN.json'].forEach(function (name) {
         const strings = readJson('rhmiData/variantGroups/Common/texts/' + name);
         staticIds.concat(stateIds).forEach(function (sid) {
             assert.strictEqual(typeof strings[sid], 'string', name + ' missing ' + sid);

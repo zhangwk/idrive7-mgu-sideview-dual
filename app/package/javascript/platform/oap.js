@@ -4,12 +4,8 @@ const path = require('path');
 
 let defaultOapSdk = null;
 try { defaultOapSdk = require('oap-sdk'); } catch (err) { defaultOapSdk = null; }
-let defaultSomeipBuilders = null;
-try {
-    defaultSomeipBuilders = require('oap-sdk/src/someip/someipBuilders');
-} catch (err) {
-    defaultSomeipBuilders = null;
-}
+let defaultSomeipBuilders = defaultOapSdk && defaultOapSdk.someipBuilders ?
+    defaultOapSdk.someipBuilders : null;
 
 const ICAM_INTERFACE = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
 const LIGHT_INTERFACE = 'de.bmw.body.Light';

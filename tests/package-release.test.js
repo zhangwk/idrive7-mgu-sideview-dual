@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 const releaseModule = require('../tools/package-release');
 
 const ROOT = path.join(__dirname, '..');
@@ -63,6 +64,35 @@ function readJsonFile(file) {
 
 function sha256(data) {
     return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function decodeRgbaPng(buffer) {
+    let offset = 8;
+    let width = 0;
+    let height = 0;
+    const idat = [];
+    while (offset < buffer.length) {
+        const length = buffer.readUInt32BE(offset);
+        const type = buffer.toString('ascii', offset + 4, offset + 8);
+        const data = buffer.slice(offset + 8, offset + 8 + length);
+        if (type === 'IHDR') {
+            width = data.readUInt32BE(0);
+            height = data.readUInt32BE(4);
+            assert.strictEqual(data[8], 8);
+            assert.strictEqual(data[9], 6);
+        } else if (type === 'IDAT') {
+            idat.push(data);
+        }
+        offset += 12 + length;
+    }
+    const raw = zlib.inflateSync(Buffer.concat(idat));
+    const pixels = Buffer.alloc(width * height * 4);
+    const stride = 1 + width * 4;
+    for (let y = 0; y < height; y += 1) {
+        assert.strictEqual(raw[y * stride], 0);
+        raw.copy(pixels, y * width * 4, y * stride + 1, (y + 1) * stride);
+    }
+    return { width: width, height: height, pixels: pixels };
 }
 
 function expectReleaseFailure(tmp, name, receiverPath, matcher) {
@@ -177,6 +207,10 @@ module.exports = async function run() {
             'tool icon must have a PNG signature');
         assert.ok(toolIconData.equals(fs.readFileSync(ICON_SOURCE)),
             'tool icon must match the application icon source');
+        const decodedIcon = decodeRgbaPng(toolIconData);
+        assert.strictEqual(decodedIcon.width, 140);
+        assert.strictEqual(decodedIcon.height, 140);
+        assert.strictEqual(decodedIcon.pixels[3], 0, 'tool icon corner must be transparent');
         assert.strictEqual(toolData[9], 3, 'gzip header OS byte must be Unix');
         assert.strictEqual(appData[9], 3, 'gzip header OS byte must be Unix');
         assert.ok(toolData.equals(fs.readFileSync(path.join(secondDir, toolName))),
@@ -267,6 +301,11 @@ module.exports = async function run() {
         assert.strictEqual(appPkg.name, 'sideview_dual');
         assert.deepStrictEqual(appPkg.mguHmi, ['ID7']);
         assert.ok(app['javascript/app.js']);
+        assert.ok(app['npm-shrinkwrap.json']);
+        const appShrinkwrap = JSON.parse(app['npm-shrinkwrap.json'].data.toString('utf8'));
+        assert.strictEqual(appShrinkwrap.name, 'sideview_dual');
+        assert.strictEqual(appShrinkwrap.version, VERSION);
+        assert.strictEqual(appShrinkwrap.lockfileVersion, 1);
         assert.ok(app['manifest.json']);
         assert.ok(app['permissions.json']);
         assert.ok(app['rhmiData/application.json']);

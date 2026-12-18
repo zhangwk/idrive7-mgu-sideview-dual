@@ -8,19 +8,21 @@ const hmiTextModule = require('./hmi-text');
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..');
 const APPLICATION_FILE = path.join(PACKAGE_ROOT, 'rhmiData', 'application.json');
-const START_REASONS = ['ENTRY_POINT', 'BOOKMARK', 'LUM'];
+const START_REASONS = [
+    'ENTRY_POINT',
+    'BOOKMARK',
+    'LUM',
+    'START_WIDGET',
+    'TRIGGER_HMI',
+    'SPEECH_COMMAND'
+];
 const WAIT_ATTEMPTS = 150;
 const WAIT_MS = 100;
 const HMI_TIMEOUT_MS = 4000;
 
 let oapSdk = null;
 try { oapSdk = require('oap-sdk'); } catch (err) { oapSdk = null; }
-let oapSomeipBuilders = null;
-try {
-    oapSomeipBuilders = require('oap-sdk/src/someip/someipBuilders');
-} catch (err) {
-    oapSomeipBuilders = null;
-}
+let oapSomeipBuilders = oapSdk && oapSdk.someipBuilders ? oapSdk.someipBuilders : null;
 
 function noopLogger() {
     return {
@@ -123,6 +125,13 @@ function createStartApp(options) {
     let currentOpeningUuid = null;
     let pendingEntryUuid = null;
     let autoOpenAttempted = false;
+    let sdkInitializedHandled = false;
+    let foregroundRequested = false;
+    let foregroundActive = false;
+    let hmiVisible = false;
+    let runtimeStarted = false;
+    let runtimeStartPromise = null;
+    let delayedActivation = null;
     const stackBound = new WeakSet();
 
     function log(level, message) {
@@ -181,6 +190,22 @@ function createStartApp(options) {
             .catch(function (err) {
                 log('warn', method + ' failed: ' + errorText(err));
             });
+    }
+
+    function setHmiVisible(visible) {
+        const next = visible === true;
+        if (hmiVisible === next || shutdownRequested) return Promise.resolve();
+        hmiVisible = next;
+        return notifyHmiVisible(next ? 'registerHmiVisible' : 'unregisterHmiVisible');
+    }
+
+    function bindUiSafely(targetUi) {
+        if (!targetUi || typeof targetUi.bind !== 'function') return;
+        try {
+            targetUi.bind();
+        } catch (err) {
+            log('warn', 'UI bind failed: ' + errorText(err));
+        }
     }
 
     function cleanup() {
@@ -465,13 +490,13 @@ function createStartApp(options) {
         stackBound.add(targetRhmi);
         targetRhmi.on('applicationStackChanged', function (stack) {
             if (shutdownRequested || rhmi !== targetRhmi) return;
-            const visible = !!(stack && Object.keys(stack).length > 0 && ('ROOT_APP' in stack));
-            if (visible) notifyHmiVisible('registerHmiVisible');
-            else notifyHmiVisible('unregisterHmiVisible');
+            const visible = !!(stack && typeof stack === 'object' &&
+                Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP'));
+            setHmiVisible(visible);
         });
     }
 
-    function wireHmi(nextRhmi) {
+    function wireHmi(nextRhmi, deferFlush) {
         if (!nextRhmi || shutdownRequested) return Promise.resolve(null);
         if (rhmi === nextRhmi && hmiWired) return Promise.resolve(wireResult());
         if (wiring) {
@@ -518,9 +543,16 @@ function createStartApp(options) {
                         return runtime ? runtime.applyConfig(config) : Promise.resolve();
                     }
                 });
-                if (runtime && typeof runtime.attachUi === 'function') runtime.attachUi(nextUi);
                 ui = nextUi;
                 uiRhmi = nextRhmi;
+                if (runtime && typeof runtime.attachUi === 'function') {
+                    try {
+                        runtime.attachUi(nextUi);
+                    } catch (err) {
+                        log('warn', 'runtime.attachUi failed: ' + errorText(err));
+                    }
+                }
+                bindUiSafely(nextUi);
             }
 
             return Promise.all(entryPoints.map(function (entry) {
@@ -528,6 +560,7 @@ function createStartApp(options) {
             })).then(function () {
                 if (shutdownRequested || rhmi !== nextRhmi) return null;
                 hmiWired = true;
+                if (deferFlush) return wireResult();
                 return flushPendingEntry().then(function () {
                     return wireResult();
                 });
@@ -557,7 +590,7 @@ function createStartApp(options) {
             }
             const found = app && app.rhmiApplication;
             if (found && (found !== rhmi || !hmiWired)) {
-                return wireHmi(found).then(function () {
+                return activateAfterInitialized(found).then(function () {
                     if (shutdownRequested || hmiWired) {
                         hmiPolling = false;
                         return null;
@@ -599,6 +632,7 @@ function createStartApp(options) {
 
     function ensureHmi() {
         if (shutdownRequested) return Promise.resolve(null);
+        if (initializedDone) return activateAfterInitialized();
         const found = app && app.rhmiApplication;
         if (!found) {
             watchHmi();
@@ -666,24 +700,119 @@ function createStartApp(options) {
     }
 
     function createRuntimeSafely() {
+        if (shutdownRequested || runtime) return runtime;
         try {
             runtime = runtimeFactory(buildRuntimeOptions());
         } catch (err) {
             runtime = null;
             log('error', 'runtime create failed: ' + errorText(err));
         }
+        return runtime;
+    }
+
+    function ensureRuntime() {
+        if (shutdownRequested) return null;
+        const wasMissing = !runtime;
+        if (wasMissing) createRuntimeSafely();
+        if (wasMissing && runtime && ui && typeof runtime.attachUi === 'function') {
+            try {
+                runtime.attachUi(ui);
+            } catch (err) {
+                log('warn', 'runtime.attachUi failed: ' + errorText(err));
+            }
+        }
+        return runtime;
     }
 
     function beginRuntime() {
-        if (!runtime || typeof runtime.start !== 'function') return Promise.resolve();
+        if (shutdownRequested || !runtime || typeof runtime.start !== 'function') {
+            return Promise.resolve();
+        }
         return withTimeout(Promise.resolve().then(function () {
             return runtime.start();
         }), hmiTimeoutMs, 'runtime.start').then(function () {
+            runtimeStarted = true;
             log('info', 'runtime started');
+            return true;
         }, function (err) {
             log('error', 'runtime start failed: ' + errorText(err));
-            throw err;
+            bindUiSafely(ui);
+            return false;
         });
+    }
+
+    function startRuntimeInBackground() {
+        if (shutdownRequested || runtimeStarted || runtimeStartPromise ||
+            !runtime || typeof runtime.start !== 'function') {
+            return Promise.resolve(runtimeStarted);
+        }
+        runtimeStartPromise = Promise.resolve().then(function () {
+            return beginRuntime();
+        }).then(function (started) {
+            runtimeStartPromise = null;
+            return started === true;
+        }).catch(function (err) {
+            runtimeStartPromise = null;
+            log('error', 'runtime background start failed: ' + errorText(err));
+            bindUiSafely(ui);
+            return false;
+        });
+        return runtimeStartPromise;
+    }
+
+    function isForegroundStart() {
+        return foregroundRequested || START_REASONS.indexOf(getStartReason()) >= 0;
+    }
+
+    function activateAfterInitialized(nextRhmi) {
+        if (shutdownRequested || !initializedDone) return Promise.resolve(false);
+        if (delayedActivation) return delayedActivation;
+
+        const candidate = nextRhmi || (app && app.rhmiApplication) || null;
+        if (!candidate) {
+            if (isForegroundStart()) watchHmi();
+            return Promise.resolve(false);
+        }
+
+        delayedActivation = Promise.resolve().then(function () {
+            if (shutdownRequested) return false;
+            const found = (app && app.rhmiApplication) || nextRhmi || null;
+            if (!found) {
+                if (isForegroundStart()) watchHmi();
+                return false;
+            }
+            ensureRuntime();
+            return wireHmi(found, true).then(function () {
+                if (shutdownRequested || !hmiWired || rhmi !== found) {
+                    if (!shutdownRequested && isForegroundStart()) watchHmi();
+                    return false;
+                }
+                if (!isForegroundStart()) {
+                    return startRuntimeInBackground().then(function () {
+                        return true;
+                    });
+                }
+                foregroundActive = true;
+                return active().then(function () {
+                    if (shutdownRequested) return false;
+                    return setHmiVisible(true);
+                }).then(function () {
+                    return startRuntimeInBackground();
+                }).then(function () {
+                    if (shutdownRequested) return false;
+                    return flushPendingEntry();
+                }).then(function () {
+                    return true;
+                });
+            });
+        }).catch(function (err) {
+            log('error', 'delayed HMI activation failed: ' + errorText(err));
+            return false;
+        }).then(function (result) {
+            delayedActivation = null;
+            return result;
+        });
+        return delayedActivation;
     }
 
     function initializeOnce() {
@@ -692,68 +821,109 @@ function createStartApp(options) {
             if (app && typeof app.initialized === 'function') return app.initialized();
             return null;
         }), hmiTimeoutMs, 'app.initialized').then(function () {
+            initializedDone = true;
             log('info', 'initialized');
         }, function (err) {
-            log('warn', 'app.initialized failed: ' + errorText(err));
-        }).then(function () {
             initializedDone = true;
-            return flushPendingEntry();
+            log('warn', 'app.initialized failed: ' + errorText(err));
         });
         return initializedPromise;
     }
 
     function startLifecycle() {
         if (lifecyclePromise) return lifecyclePromise;
+        let foregroundHmi = false;
         lifecyclePromise = Promise.resolve().then(function () {
             if (shutdownRequested) return null;
-            return active();
-        }).then(function () {
-            if (shutdownRequested) return null;
+            if (!app || !app.rhmiApplication) {
+                log('info', 'no RhmiApplication for this start reason; initialized only');
+                return initializeOnce().then(function () {
+                    if (!shutdownRequested && isForegroundStart()) {
+                        return activateAfterInitialized();
+                    }
+                    return null;
+                });
+            }
+
+            foregroundHmi = true;
             createRuntimeSafely();
-            return ensureInitialHmi();
+            return Promise.resolve(ensureInitialHmi()).catch(function (err) {
+                log('warn', 'initial HMI setup failed: ' + errorText(err));
+                return null;
+            });
         }).then(function () {
-            if (shutdownRequested) return null;
-            return beginRuntime();
+            if (!foregroundHmi || shutdownRequested || !isForegroundStart()) return null;
+            if (!foregroundActive) {
+                foregroundActive = true;
+                return active();
+            }
+            return null;
         }).then(function () {
-            if (shutdownRequested) return null;
+            if (!foregroundHmi || shutdownRequested) return null;
             return initializeOnce();
+        }).then(function () {
+            if (!foregroundHmi || shutdownRequested || !isForegroundStart()) return null;
+            return Promise.resolve().then(function () {
+                if (foregroundActive) return null;
+                foregroundActive = true;
+                return active();
+            }).then(function () {
+                if (shutdownRequested) return null;
+                return setHmiVisible(true);
+            });
+        }).then(function () {
+            if (!foregroundHmi || shutdownRequested) return null;
+            startRuntimeInBackground();
+            return isForegroundStart() ? flushPendingEntry() : null;
+        }).catch(function (err) {
+            log('error', 'lifecycle failed after initialized event: ' + errorText(err));
+            return cleanup().then(function () {
+                throw err;
+            });
         });
         return lifecyclePromise;
     }
 
     function handleSdkInitialized() {
-        if (shutdownRequested) return;
+        if (shutdownRequested || sdkInitializedHandled) return;
+        sdkInitializedHandled = true;
         log('info', 'SDK initialized event');
         startLifecycle().catch(function (err) {
-            log('warn', 'lifecycle failed after initialized event: ' + errorText(err));
+            log('error', 'lifecycle failed after initialized event: ' + errorText(err));
         });
     }
 
     function handleEntryPointExecute(uuid) {
         const id = uuid && typeof uuid === 'object' && uuid.uuid ? uuid.uuid : uuid;
         if (!id || shutdownRequested) return;
+        foregroundRequested = true;
         pendingEntryUuid = id;
         log('info', 'entry point execute: ' + id);
-        active();
-        notifyHmiVisible('registerHmiVisible');
-        ensureHmi();
-        if (initializedDone) flushPendingEntry();
+        if (initializedDone) {
+            activateAfterInitialized();
+        }
     }
 
     function handleVisibilityChange(data) {
         if (!data || shutdownRequested) return;
         if (data.visible === false) {
-            notifyHmiVisible('unregisterHmiVisible');
+            if (initializedDone) setHmiVisible(false);
         } else if (data.visible === true) {
-            active();
-            notifyHmiVisible('registerHmiVisible');
+            foregroundRequested = true;
+            if (initializedDone) {
+                activateAfterInitialized();
+            }
         }
+    }
+
+    function handleAppStatusProxyReady() {
+        if (!shutdownRequested && initializedDone && foregroundActive) active();
     }
 
     function bindEvents() {
         if (!app || typeof app.on !== 'function') return;
         app.on('initialized', handleSdkInitialized);
-        app.on('appStatusProxyReady', active);
+        app.on('appStatusProxyReady', handleAppStatusProxyReady);
         app.on('shutdown', function () {
             log('info', 'shutdown requested');
             shutdown(0);
@@ -787,9 +957,6 @@ function createStartApp(options) {
         bindEvents();
         return Promise.resolve().then(function () {
             return app.start();
-        }).then(function () {
-            if (shutdownRequested) return null;
-            return startLifecycle();
         }).then(function () {
             return makeResult();
         }).catch(function (err) {

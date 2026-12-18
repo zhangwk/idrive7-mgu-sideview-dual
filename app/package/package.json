@@ -1,6 +1,6 @@
 {
   "name": "sideview_dual",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Side View Dual: 原厂 360° 车型的左右侧视双屏显示应用",
   "main": "javascript/app.js",
   "private": false,
@@ -21,8 +21,10 @@
     "backgroundPriority": 200,
     "someipManifest": "manifest.json"
   },
-  "mguAppStartType": "autostart",
   "mguHmi": [
     "ID7"
-  ]
+  ],
+  "dependencies": {
+    "oap-sdk": "24.10.2"
+  }
 }

@@ -137,11 +137,17 @@ function deriveStatus(snapshot, bridgeStatus) {
     return 'off';
 }
 
+function resolveLocale(value) {
+    const locale = typeof value === 'string' ? value : '';
+    if (locale === 'en' || locale.indexOf('en_') === 0) return 'en_US';
+    return 'zh_CN';
+}
+
 function createUi(options) {
     const opts = options || {};
     const components = opts.components || null;
     const hmiText = opts.hmiText || null;
-    const locale = opts.locale === 'en_US' ? 'en_US' : 'zh_CN';
+    const locale = resolveLocale(opts.locale);
     const saveConfig = typeof opts.saveConfig === 'function' ? opts.saveConfig : null;
     const onConfigChange = typeof opts.onConfigChange === 'function' ? opts.onConfigChange : null;
     let config = configModule.validateConfig(opts.initialConfig || configModule.DEFAULT_CONFIG);
@@ -150,6 +156,7 @@ function createUi(options) {
     let statusKey = 'off';
     let lastError = null;
     let bindings = [];
+    let boundNames = {};
 
     function rememberError(err) {
         lastError = err && err.message ? err.message : String(err);
@@ -265,11 +272,12 @@ function createUi(options) {
             }
         });
         bindings = [];
+        boundNames = {};
     }
 
     function bind() {
-        if (bindings.length) return api;
         BUTTON_NAMES.forEach(function (name) {
+            if (boundNames[name]) return;
             const component = resolveComponent(components, name);
             if (!component || typeof component.on !== 'function') return;
             const handler = function () {
@@ -279,8 +287,14 @@ function createUi(options) {
                 }
                 return result;
             };
-            component.on('action', handler);
+            try {
+                component.on('action', handler);
+            } catch (err) {
+                rememberError(err);
+                return;
+            }
             bindings.push({ name: name, component: component, handler: handler });
+            boundNames[name] = true;
         });
         return api;
     }
@@ -308,6 +322,7 @@ module.exports = {
     BUTTON_NAMES: BUTTON_NAMES,
     STATUS_TEXT: STATUS_TEXT,
     BUTTON_TEXT: BUTTON_TEXT,
+    resolveLocale: resolveLocale,
     deriveStatus: deriveStatus,
     createUi: createUi
 };
