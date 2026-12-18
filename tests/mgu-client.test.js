@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('assert');
+const EventEmitter = require('events').EventEmitter;
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -117,6 +118,22 @@ function createClient(socketPath, scheduler, extra) {
         clearTimeout: scheduler.clearTimeout
     }, extra || {});
     return mguClient.createMguClient(opts);
+}
+
+function createFakeSocket(socketPath) {
+    const socket = new EventEmitter();
+    socket.socketPath = socketPath;
+    socket.writes = [];
+    socket.destroyed = false;
+    socket.ended = false;
+    socket.setNoDelay = function () {};
+    socket.write = function (buffer) {
+        socket.writes.push(Buffer.from(buffer));
+        return true;
+    };
+    socket.destroy = function () { socket.destroyed = true; };
+    socket.end = function () { socket.ended = true; };
+    return socket;
 }
 
 async function testHandshakeFramingAndKeepalive(tmpDir) {
@@ -283,12 +300,75 @@ async function testReconnectResendsAllState(tmpDir) {
     server.server.close();
 }
 
+async function testIgnoresStaleSocketEvents() {
+    const scheduler = createScheduler();
+    const sockets = [];
+    const client = mguClient.createMguClient({
+        appId: 'sideview_dual',
+        videoId: 1,
+        videoPath: '/dev/shm/mgu-video-sideview-dual',
+        socketPaths: ['/tmp/sideview-old.sock', '/tmp/sideview-new.sock'],
+        retryMs: 100000,
+        grabIntervalMs: 500,
+        setInterval: scheduler.setInterval,
+        clearInterval: scheduler.clearInterval,
+        setTimeout: scheduler.setTimeout,
+        clearTimeout: scheduler.clearTimeout,
+        createConnection: function (socketPath) {
+            const socket = createFakeSocket(socketPath);
+            sockets.push(socket);
+            return socket;
+        }
+    });
+    const unavailable = [];
+    const states = [];
+    client.on('unavailable', function (event) { unavailable.push(event); });
+    client.on('state', function (event) { states.push(event); });
+
+    client.connect();
+    assert.strictEqual(sockets.length, 1);
+    const oldSocket = sockets[0];
+    oldSocket.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }));
+    oldSocket.emit('close');
+    assert.strictEqual(sockets.length, 2);
+    const currentSocket = sockets[1];
+    assert.strictEqual(unavailable.length, 0);
+
+    oldSocket.emit('connect');
+    assert.strictEqual(oldSocket.writes.length, 0, 'stale connect must not send HELLO');
+    oldSocket.emit('data', Buffer.from([1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]));
+    assert.strictEqual(currentSocket.destroyed, false, 'stale data must not destroy the current socket');
+    assert.strictEqual(client.snapshot().ready, false);
+
+    currentSocket.emit('connect');
+    assert.strictEqual(currentSocket.writes.length, 1);
+    currentSocket.emit('data', buildMessage(mguClient.TYPES.X_READY, buildXReady()));
+    currentSocket.emit('data', buildMessage(mguClient.TYPES.READY, buildReady()));
+    assert.strictEqual(client.snapshot().ready, true);
+    assert.strictEqual(scheduler.repeats().length, 1);
+
+    oldSocket.emit('data', buildMessage(mguClient.TYPES.X_STATE, Buffer.from([
+        1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0
+    ])));
+    assert.strictEqual(states.length, 0, 'stale state data must be ignored');
+    oldSocket.emit('error', Object.assign(new Error('late reset'), { code: 'ECONNRESET' }));
+    oldSocket.emit('close');
+    assert.strictEqual(client.snapshot().ready, true);
+    assert.strictEqual(scheduler.repeats().length, 1);
+    assert.strictEqual(scheduler.timeouts().length, 0);
+    assert.strictEqual(unavailable.length, 0);
+
+    client.close();
+    assert.strictEqual(currentSocket.ended, true);
+}
+
 async function run() {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sideview-mgu-'));
     try {
         await testHandshakeFramingAndKeepalive(tmpDir);
         await testRejectsReadyWithoutXReady(tmpDir);
         await testReconnectResendsAllState(tmpDir);
+        await testIgnoresStaleSocketEvents();
     } finally {
         fs.readdirSync(tmpDir).forEach(function (name) {
             try { fs.unlinkSync(path.join(tmpDir, name)); } catch (err) { /* ignore */ }

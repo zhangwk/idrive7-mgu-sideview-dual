@@ -122,12 +122,12 @@ function deriveStatus(snapshot, bridgeStatus) {
         (bridge.visible === true && bridge.frame && bridge.frame.ok === false)) {
         return 'frame_stale';
     }
+    if (indicator.reason === 'hazard') return 'hazard';
     if (snap.state === 'PREWARM' ||
         snap.reason === 'warming' ||
         bridge.awaitingFreshFrame === true) {
         return 'warming';
     }
-    if (indicator.reason === 'hazard') return 'hazard';
 
     const perspective = snap.perspective || bridge.perspective || indicator.perspective;
     if (snap.state === 'ACTIVE' || bridge.visible === true) {

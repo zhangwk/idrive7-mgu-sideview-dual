@@ -15,7 +15,7 @@ const ICAM_INTERFACE = 'de.bmw.infotainment.video.cameraproxy.ICAM2Proxy';
 const LIGHT_INTERFACE = 'de.bmw.body.Light';
 const ICAM_INSTANCE = '1';
 const LIGHT_INSTANCE = '1';
-const APP_ROOT = path.resolve(__dirname, '..', '..', '..');
+const APP_ROOT = path.resolve(__dirname, '..', '..');
 const WIRE_VALUES = {
     CLIENT_INDIRECT: 1,
     DR_ACTIVE: 51,
@@ -158,19 +158,39 @@ function wirePerspective(value) {
 
 function normalizeCameraState(value) {
     let v = value;
-    if (Array.isArray(v)) v = v[0];
-    if (v && typeof v === 'object' && v.currentState !== undefined) v = v.currentState;
-    if (v && typeof v === 'object' && v.v !== undefined) v = v.v;
-    if (v && typeof v === 'object' && v.application === undefined &&
-        v.value && typeof v.value === 'object') {
-        v = v.value;
+    for (let depth = 0; depth < 16; depth += 1) {
+        if (Array.isArray(v)) {
+            let next = undefined;
+            for (let i = 0; i < v.length; i += 1) {
+                if (v[i] !== undefined && v[i] !== null) {
+                    next = v[i];
+                    break;
+                }
+            }
+            if (next === undefined) return null;
+            v = next;
+            continue;
+        }
+        if (!v || typeof v !== 'object') return null;
+        if (v.currentState !== undefined) {
+            v = v.currentState;
+            continue;
+        }
+        if (v.v !== undefined) {
+            v = v.v;
+            continue;
+        }
+        if (v.application === undefined && v.value !== undefined) {
+            v = v.value;
+            continue;
+        }
+        return {
+            application: v.application,
+            mode: v.mode,
+            perspective: v.perspective
+        };
     }
-    if (!v || typeof v !== 'object') return null;
-    return {
-        application: v.application,
-        mode: v.mode,
-        perspective: v.perspective
-    };
+    return null;
 }
 
 function safeUnsubscribe(field, value, logger, label) {

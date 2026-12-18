@@ -152,6 +152,17 @@ module.exports = async function run() {
         visible: false,
         frame: { ok: true },
         awaitingFreshFrame: true
+    }), 'hazard');
+
+    assert.strictEqual(uiModule.deriveStatus({
+        state: 'PREWARM',
+        perspective: 3,
+        config: baseConfig,
+        indicator: { reason: 'off' }
+    }, {
+        visible: false,
+        frame: { ok: true },
+        awaitingFreshFrame: true
     }), 'warming');
 
     assert.strictEqual(uiModule.deriveStatus({

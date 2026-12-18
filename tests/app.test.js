@@ -14,6 +14,11 @@ function createHarness(options) {
     const exitCodes = [];
     const saved = [];
     const applied = [];
+    const loadedConfig = opts.loadedConfig || {
+        mgu: { enabled: false, x: 600, y: 400, w: 640, h: 240, radius: 12 },
+        cluster: { enabled: true, x: 544, y: 36, w: 544, h: 204 },
+        prewarmAttach: false
+    };
     const app = new EventEmitter();
     const rhmi = new EventEmitter();
     const mainState = {
@@ -43,6 +48,9 @@ function createHarness(options) {
         stop: function () {
             order.push('runtime.stop');
             return Promise.resolve();
+        },
+        getConfig: function () {
+            return loadedConfig;
         },
         saveConfig: function (config) {
             order.push('runtime.saveConfig');
@@ -175,6 +183,7 @@ function createHarness(options) {
         exitCodes: exitCodes,
         saved: saved,
         applied: applied,
+        loadedConfig: loadedConfig,
         getUiOptions: function () { return uiOptions; },
         getHmiText: function () { return hmiText; },
         getRuntimeOptions: function () { return runtimeOptions; }
@@ -225,6 +234,7 @@ module.exports = async function run() {
     assert.deepStrictEqual(harness.getRuntimeOptions().configDirs, ['/tmp/config']);
     assert.strictEqual(harness.getUiOptions().locale, 'en_US');
     assert.strictEqual(harness.getUiOptions().hmiText, harness.getHmiText());
+    assert.strictEqual(harness.getUiOptions().initialConfig, harness.loadedConfig);
     assert.strictEqual(harness.getUiOptions().components('BTN_MGU'), null);
     assert.strictEqual(harness.runtime.ui, harness.ui);
     assert.deepStrictEqual(harness.order, [

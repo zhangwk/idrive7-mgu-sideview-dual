@@ -63,6 +63,9 @@ function createController(options) {
     }
 
     function snapshot() {
+        const failure = (reason === 'camera_retry_wait' && cameraFailure) ? cameraFailure :
+            (reason === 'display_retry_wait' && displayFailure) ? displayFailure :
+                (cameraFailure || displayFailure);
         return {
             state: state,
             reason: reason,
@@ -76,8 +79,8 @@ function createController(options) {
                 reason: indicatorOutput.reason,
                 lastPerspective: indicatorOutput.lastPerspective
             },
-            retryAt: cameraFailure ? cameraFailure.nextAt : (displayFailure ? displayFailure.nextAt : null),
-            retryAttempts: cameraFailure ? cameraFailure.attempts : (displayFailure ? displayFailure.attempts : 0),
+            retryAt: failure ? failure.nextAt : null,
+            retryAttempts: failure ? failure.attempts : 0,
             camera: camera.snapshot ? camera.snapshot() : null
         };
     }
@@ -98,8 +101,22 @@ function createController(options) {
         lastConfigureKey = key;
     }
 
-    async function safeHide() {
-        await display.hide();
+    async function attemptHide() {
+        try {
+            await display.hide();
+            return null;
+        } catch (err) {
+            return err || new Error('display_failed');
+        }
+    }
+
+    async function attemptRelease() {
+        try {
+            await camera.release();
+            return null;
+        } catch (err) {
+            return err || new Error('camera_failed');
+        }
     }
 
     function recordCameraFailure(err, at) {
@@ -116,28 +133,78 @@ function createController(options) {
         setState('FAULT', 'display_retry_wait', code, null);
     }
 
-    async function releaseForFault() {
-        try { await safeHide(); } catch (err) { /* display is already failed */ }
-        try { await camera.release(); } catch (err) { /* camera recovery is retried by caller */ }
+    async function failDisplay(err, at, hideAlreadyAttempted) {
+        if (!hideAlreadyAttempted) await attemptHide();
+        const releaseErr = await attemptRelease();
+        recordDisplayFailure(err, at);
+        if (releaseErr) recordCameraFailure(releaseErr, at);
+    }
+
+    async function failCamera(err, at, options) {
+        const opts = options || {};
+        if (opts.hide !== false) {
+            const hideErr = await attemptHide();
+            if (hideErr) recordDisplayFailure(hideErr, at);
+        }
+        if (opts.release) await attemptRelease();
+        recordCameraFailure(err, at);
     }
 
     async function reconcile(at) {
         if (stopped) return;
+
+        if (cameraFailure && at < cameraFailure.nextAt) {
+            setState('FAULT', 'camera_retry_wait', cameraFailure.code, null);
+            return;
+        }
+        if (displayFailure && at < displayFailure.nextAt) {
+            setState('FAULT', 'display_retry_wait', displayFailure.code, null);
+            return;
+        }
+
         if (!screensEnabled()) {
-            cameraFailure = null;
+            try {
+                await configureDisplay();
+            } catch (err) {
+                await failDisplay(err, at, false);
+                return;
+            }
+            const hideErr = await attemptHide();
+            if (hideErr) {
+                await failDisplay(hideErr, at, true);
+                return;
+            }
             displayFailure = null;
-            await configureDisplay();
-            await safeHide();
-            await camera.release();
+            const releaseErr = await attemptRelease();
+            if (releaseErr) {
+                await failCamera(releaseErr, at, { hide: false });
+                return;
+            }
+            cameraFailure = null;
             setState('DISABLED', 'screens_disabled', null, null);
             return;
         }
 
-        await configureDisplay();
+        try {
+            await configureDisplay();
+        } catch (err) {
+            await failDisplay(err, at, false);
+            return;
+        }
 
         if (priority.yield) {
-            await safeHide();
-            await camera.release();
+            const hideErr = await attemptHide();
+            if (hideErr) {
+                await failDisplay(hideErr, at, true);
+                return;
+            }
+            displayFailure = null;
+            const releaseErr = await attemptRelease();
+            if (releaseErr) {
+                await failCamera(releaseErr, at, { hide: false });
+                return;
+            }
+            cameraFailure = null;
             if (priority.reason === 'turnview_conflict') {
                 setState('FAULT', 'turnview_conflict', 'turnview_conflict', null);
             } else {
@@ -146,28 +213,21 @@ function createController(options) {
             return;
         }
 
-        if (cameraFailure && at < cameraFailure.nextAt) {
-            await safeHide();
-            setState('FAULT', 'camera_retry_wait', cameraFailure.code, null);
-            return;
-        }
-        if (displayFailure && at < displayFailure.nextAt) {
-            await safeHide();
-            setState('FAULT', 'display_retry_wait', displayFailure.code, null);
-            return;
-        }
-
         const wanted = indicatorOutput.visible ? indicatorOutput.perspective : null;
         if (wanted !== 3 && wanted !== 4) {
-            await safeHide();
+            const hideErr = await attemptHide();
+            if (hideErr) {
+                await failDisplay(hideErr, at, true);
+                return;
+            }
+            displayFailure = null;
             let cameraSnap = camera.snapshot ? camera.snapshot() : null;
             if (cameraSnap && cameraSnap.state === 'ACTIVE') {
                 try {
                     await camera.standby(indicatorOutput.lastPerspective || 3);
                     cameraSnap = camera.snapshot ? camera.snapshot() : null;
                 } catch (err) {
-                    await safeHide();
-                    recordCameraFailure(err, at);
+                    await failCamera(err, at, { hide: false });
                     return;
                 }
             }
@@ -176,8 +236,7 @@ function createController(options) {
                     await camera.prewarm();
                     cameraFailure = null;
                 } catch (err) {
-                    await safeHide();
-                    recordCameraFailure(err, at);
+                    await failCamera(err, at, { hide: false });
                     return;
                 }
             } else {
@@ -187,8 +246,7 @@ function createController(options) {
                         await camera.release();
                         cameraFailure = null;
                     } catch (err) {
-                        await safeHide();
-                        recordCameraFailure(err, at);
+                        await failCamera(err, at, { hide: false });
                         return;
                     }
                 }
@@ -201,26 +259,37 @@ function createController(options) {
             await camera.prewarm();
             cameraFailure = null;
         } catch (err) {
-            await safeHide();
-            recordCameraFailure(err, at);
+            await failCamera(err, at);
             return;
         }
 
         if (!camera.isWarm(at)) {
-            await safeHide();
+            const hideErr = await attemptHide();
+            if (hideErr) {
+                await failDisplay(hideErr, at, true);
+                return;
+            }
+            displayFailure = null;
             setState('PREWARM', 'warming', null, null);
             return;
         }
 
         try {
             await camera.activate(wanted);
-            await display.show(wanted);
-            displayFailure = null;
-            setState('ACTIVE', 'showing', null, wanted);
         } catch (err) {
-            await releaseForFault();
-            recordDisplayFailure(err, at);
+            await failCamera(err, at, { release: true });
+            return;
         }
+
+        try {
+            await display.show(wanted);
+        } catch (err) {
+            await failDisplay(err, at, false);
+            return;
+        }
+
+        displayFailure = null;
+        setState('ACTIVE', 'showing', null, wanted);
     }
 
     function enqueue(task) {
@@ -267,7 +336,7 @@ function createController(options) {
         stop: function () {
             stopped = true;
             return enqueue(async function () {
-                try { await safeHide(); } catch (err) { /* best effort */ }
+                await attemptHide();
                 try { await camera.release(); } catch (err) { /* best effort */ }
                 setState('DISABLED', 'stopped', null, null);
                 return snapshot();

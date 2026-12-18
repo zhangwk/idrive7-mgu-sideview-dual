@@ -11,6 +11,7 @@ const {
     clampGeometry
 } = require('../app/package/javascript/config');
 const { createConfigStore } = require('../app/package/javascript/config-store');
+const bridgeConfigModule = require('../bridge/config');
 
 module.exports = async function run() {
     assert.deepStrictEqual(DEFAULT_CONFIG.mgu, { enabled: true, x: 640, y: 432, w: 640, h: 240, radius: 16 });
@@ -31,6 +32,14 @@ module.exports = async function run() {
     assert.strictEqual(partial.mgu.y, 420);
     assert.strictEqual(partial.mgu.radius, 32);
     assert.strictEqual(partial.cluster.enabled, false);
+
+    const customCluster = { enabled: false, x: 100, y: 200, w: 300, h: 150 };
+    assert.deepStrictEqual(validateConfig({ cluster: customCluster }).cluster, customCluster);
+    assert.deepStrictEqual(bridgeConfigModule.validateConfig({ cluster: customCluster }).cluster, customCluster);
+    assert.deepStrictEqual(
+        updateConfig(validateConfig({ cluster: customCluster }), { cluster: { enabled: true } }).cluster,
+        { enabled: true, x: 100, y: 200, w: 300, h: 150 }
+    );
 
     const wide = validateConfig({ mgu: { w: 4000, radius: -5 } });
     assert.strictEqual(wide.mgu.w, 1920);

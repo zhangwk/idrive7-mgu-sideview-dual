@@ -164,6 +164,8 @@ function createStartApp(options) {
             components: components,
             hmiText: hmiText,
             locale: opts.locale || 'zh_CN',
+            initialConfig: runtime && typeof runtime.getConfig === 'function' ?
+                runtime.getConfig() : undefined,
             saveConfig: function (config) {
                 return runtime ? runtime.saveConfig(config) : Promise.resolve();
             },

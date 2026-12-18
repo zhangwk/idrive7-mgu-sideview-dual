@@ -70,18 +70,23 @@ module.exports = async function run() {
             backoffMs: [20]
         });
         const unavailable = [];
+        const readyEvents = [];
         client.on('unavailable', function (event) { unavailable.push(event); });
+        client.on('ready', function (event) { readyEvents.push(event); });
         client.start();
         client.start();
 
         await waitFor(function () { return server.state.sockets.length === 1; }, 1000);
         await waitFor(function () { return linesOf(server.state, 0, 'H').length >= 1; }, 1000);
-        server.state.sockets[0].write('R\n');
+        server.state.sockets[0].write(Buffer.from('R'));
         await waitFor(function () { return client.snapshot().ready === true; }, 1000);
         assert.strictEqual(client.snapshot().connected, true);
         assert.strictEqual(client.snapshot().reconnects, 0);
+        assert.strictEqual(readyEvents.length, 1);
 
+        server.state.sockets[0].write(Buffer.from('RR\n'));
         await waitFor(function () { return linesOf(server.state, 0, 'H').length >= 3; }, 1000);
+        assert.strictEqual(readyEvents.length, 1);
 
         server.state.sockets[0].destroy();
         await waitFor(function () { return server.state.sockets.length === 2; }, 1500);
@@ -90,9 +95,11 @@ module.exports = async function run() {
         assert.ok(unavailable.length >= 1);
         assert.strictEqual(unavailable[unavailable.length - 1].code, 'receiver_unavailable');
 
-        server.state.sockets[1].write('R\n');
+        server.state.sockets[1].write(Buffer.from('R'));
+        server.state.sockets[1].write(Buffer.from('\n'));
         await waitFor(function () { return client.snapshot().ready === true; }, 1000);
         assert.strictEqual(client.snapshot().reconnects, 1);
+        assert.strictEqual(readyEvents.length, 2);
 
         client.stop();
         await waitFor(function () { return linesOf(server.state, 1, 'S').length === 1; }, 1000);
@@ -102,6 +109,9 @@ module.exports = async function run() {
         client.start();
         await waitFor(function () { return server.state.sockets.length === 3; }, 1000);
         assert.strictEqual(client.snapshot().active, true);
+        server.state.sockets[2].write(Buffer.from('R\n'));
+        await waitFor(function () { return client.snapshot().ready === true; }, 1000);
+        assert.strictEqual(readyEvents.length, 3);
         client.stop();
     } finally {
         await new Promise(function (resolve) { server.server.close(resolve); });

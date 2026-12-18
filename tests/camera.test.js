@@ -83,16 +83,52 @@ module.exports = async function run() {
     assert.strictEqual(prewarmOnly.calls.some(function (c) { return c[0] === 'changeState'; }), false);
     assert.strictEqual(prewarmOnly.calls[1][0], 'detach');
 
+    const attachRetryAdapter = fakeAdapter();
+    let attachFails = 1;
+    attachRetryAdapter.attach = function () {
+        attachRetryAdapter.calls.push(['attach']);
+        attachRetryAdapter.attachCalls += 1;
+        if (attachFails > 0) {
+            attachFails -= 1;
+            return Promise.reject(new CameraError('camera_timeout', 'attach timed out'));
+        }
+        return Promise.resolve(7);
+    };
+    const sessionAttachRetry = createCameraSession({
+        adapter: attachRetryAdapter,
+        cookieStore: store,
+        warmupMs: 0,
+        now: function () { return 6000; }
+    });
+    await expectReject(sessionAttachRetry.prewarm(), 'camera_timeout');
+    assert.strictEqual(sessionAttachRetry.snapshot().state, 'DETACHED');
+    assert.strictEqual(sessionAttachRetry.snapshot().cookie, null);
+    assert.strictEqual(sessionAttachRetry.snapshot().reason, 'camera_timeout');
+    await sessionAttachRetry.prewarm();
+    assert.strictEqual(sessionAttachRetry.snapshot().state, 'PREWARM');
+    assert.strictEqual(attachRetryAdapter.attachCalls, 2);
+    assert.strictEqual(store.load(), 7);
+    await sessionAttachRetry.yield();
+
     store.save(55);
     const staleAdapter = fakeAdapter();
+    let staleDetachFails = 1;
     staleAdapter.detach = function (cookie) {
         staleAdapter.calls.push(['detach', cookie]);
-        return Promise.reject(new CameraError('camera_timeout', 'detach timed out'));
+        if (staleDetachFails > 0) {
+            staleDetachFails -= 1;
+            return Promise.reject(new CameraError('camera_timeout', 'detach timed out'));
+        }
+        return Promise.resolve();
     };
     const session3 = createCameraSession({ adapter: staleAdapter, cookieStore: store, now: function () { return 2000; } });
     await expectReject(session3.prewarm(), 'camera_timeout');
     assert.strictEqual(staleAdapter.attachCalls, 0);
     assert.strictEqual(session3.snapshot().state, 'UNCERTAIN');
+    await session3.prewarm();
+    assert.strictEqual(staleAdapter.attachCalls, 1);
+    assert.strictEqual(session3.snapshot().state, 'PREWARM');
+    assert.strictEqual(store.load(), 7);
 
     store.clear();
     const timeoutAdapter = fakeAdapter();

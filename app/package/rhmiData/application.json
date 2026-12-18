@@ -5,7 +5,7 @@
     "type": "OnlineApp",
     "name": "sideview_dual",
     "vendor": "sideview-dual",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "defaultLanguage": "en_US",
     "stringBundleUuid": "c97c5baa-ecae-4863-957e-4727a0d09f31",
     "resourceBundleUuid": "4d8912af-65d8-43d9-a9e4-4d00d09ba751",

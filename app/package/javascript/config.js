@@ -85,10 +85,10 @@ function normalizeCluster(input, base) {
     const merged = Object.assign({}, base, input);
     return {
         enabled: asBoolean(merged.enabled, 'cluster.enabled'),
-        x: asInteger(base.x, 'cluster.x'),
-        y: asInteger(base.y, 'cluster.y'),
-        w: asInteger(base.w, 'cluster.w'),
-        h: asInteger(base.h, 'cluster.h')
+        x: asInteger(merged.x, 'cluster.x'),
+        y: asInteger(merged.y, 'cluster.y'),
+        w: asInteger(merged.w, 'cluster.w'),
+        h: asInteger(merged.h, 'cluster.h')
     };
 }
 

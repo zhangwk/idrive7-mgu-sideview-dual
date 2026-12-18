@@ -7,10 +7,13 @@ function createFakeCamera(options) {
     const opts = options || {};
     let state = 'DETACHED';
     let failPrewarm = opts.failPrewarm || 0;
+    let failActivate = opts.failActivate || 0;
+    let failRelease = opts.failRelease || 0;
     const calls = [];
     return {
         calls: calls,
         setFailPrewarm: function (count) { failPrewarm = count; },
+        setFailRelease: function (count) { failRelease = count; },
         prewarm: async function () {
             calls.push(['prewarm', state]);
             if (failPrewarm > 0) {
@@ -24,6 +27,12 @@ function createFakeCamera(options) {
         },
         activate: async function (perspective) {
             calls.push(['activate', perspective]);
+            if (failActivate > 0) {
+                failActivate -= 1;
+                const err = new Error('camera activate unavailable');
+                err.code = 'camera_unavailable';
+                throw err;
+            }
             state = 'ACTIVE';
         },
         standby: async function (perspective) {
@@ -32,6 +41,12 @@ function createFakeCamera(options) {
         },
         release: async function () {
             calls.push(['release', state]);
+            if (failRelease > 0) {
+                failRelease -= 1;
+                const err = new Error('camera release unavailable');
+                err.code = 'camera_release_failed';
+                throw err;
+            }
             state = 'DETACHED';
         },
         isWarm: function () { return true; },
@@ -42,12 +57,22 @@ function createFakeCamera(options) {
 function createFakeDisplay(options) {
     const opts = options || {};
     let failShow = opts.failShow || 0;
+    let failConfigure = opts.failConfigure || 0;
+    let failHide = opts.failHide || 0;
     const calls = [];
     return {
         calls: calls,
         setFailShow: function (count) { failShow = count; },
+        setFailConfigure: function (count) { failConfigure = count; },
+        setFailHide: function (count) { failHide = count; },
         configure: async function (config) {
             calls.push(['configure', JSON.parse(JSON.stringify(config))]);
+            if (failConfigure > 0) {
+                failConfigure -= 1;
+                const err = new Error('display configure unavailable');
+                err.code = 'display_configure_failed';
+                throw err;
+            }
             return { ok: true };
         },
         show: async function (perspective) {
@@ -62,6 +87,12 @@ function createFakeDisplay(options) {
         },
         hide: async function () {
             calls.push(['hide']);
+            if (failHide > 0) {
+                failHide -= 1;
+                const err = new Error('display hide unavailable');
+                err.code = 'display_hide_failed';
+                throw err;
+            }
             return { ok: true };
         }
     };
@@ -149,6 +180,36 @@ module.exports = async function run() {
     snap = await harness2.controller.tick(2000);
     assert.strictEqual(snap.state, 'ACTIVE');
 
+    const cameraActivateFail = createFakeCamera({ failActivate: 1 });
+    const displayActivateFail = createFakeDisplay();
+    const harnessActivateFail = makeController(
+        cameraActivateFail,
+        displayActivateFail,
+        1000,
+        { holdMs: 60000 }
+    );
+    snap = await harnessActivateFail.controller.updateIndicators(
+        { controlIndicateDirection: 1 },
+        null,
+        1000
+    );
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(snap.reason, 'camera_retry_wait');
+    assert.strictEqual(snap.error, 'camera_unavailable');
+    assert.strictEqual(snap.retryAt, 2000);
+    assert.strictEqual(displayActivateFail.calls.some(function (x) { return x[0] === 'show'; }), false);
+    assert.ok(displayActivateFail.calls.some(function (x) { return x[0] === 'hide'; }));
+    snap = await harnessActivateFail.controller.tick(1999);
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(cameraActivateFail.calls.filter(function (x) {
+        return x[0] === 'activate';
+    }).length, 1);
+    snap = await harnessActivateFail.controller.tick(2000);
+    assert.strictEqual(snap.state, 'ACTIVE');
+    assert.strictEqual(displayActivateFail.calls.filter(function (x) {
+        return x[0] === 'show';
+    }).length, 1);
+
     const camera3 = createFakeCamera();
     const display3 = createFakeDisplay({ failShow: 4 });
     const harness3 = makeController(camera3, display3, 1000, { holdMs: 60000 });
@@ -188,6 +249,134 @@ module.exports = async function run() {
     snap = await harness5.controller.updateIndicators({ controlIndicateDirection: 8 }, null, 1200);
     assert.strictEqual(snap.state, 'PREWARM');
     assert.strictEqual(camera5.snapshot().state, 'DETACHED');
+
+    const cameraConfigureFail = createFakeCamera();
+    const displayConfigureFail = createFakeDisplay({ failConfigure: 1 });
+    const harnessConfigureFail = makeController(
+        cameraConfigureFail,
+        displayConfigureFail,
+        1000,
+        { holdMs: 60000 }
+    );
+    snap = await harnessConfigureFail.controller.updateIndicators(
+        { controlIndicateDirection: 1 },
+        null,
+        1000
+    );
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(snap.reason, 'display_retry_wait');
+    assert.strictEqual(snap.error, 'display_configure_failed');
+    assert.strictEqual(snap.retryAt, 2000);
+    assert.ok(cameraConfigureFail.calls.some(function (x) { return x[0] === 'release'; }));
+    assert.strictEqual(displayConfigureFail.calls.some(function (x) { return x[0] === 'show'; }), false);
+    snap = await harnessConfigureFail.controller.tick(1999);
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(displayConfigureFail.calls.filter(function (x) {
+        return x[0] === 'configure';
+    }).length, 1);
+    snap = await harnessConfigureFail.controller.tick(2000);
+    assert.strictEqual(snap.state, 'ACTIVE');
+    assert.strictEqual(displayConfigureFail.calls.filter(function (x) {
+        return x[0] === 'configure';
+    }).length, 2);
+
+    const cameraHideFail = createFakeCamera();
+    const displayHideFail = createFakeDisplay({ failHide: 4 });
+    const harnessHideFail = makeController(
+        cameraHideFail,
+        displayHideFail,
+        1000,
+        { prewarmAttach: false }
+    );
+    snap = await harnessHideFail.controller.tick(1000);
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(snap.reason, 'display_retry_wait');
+    assert.strictEqual(snap.error, 'display_hide_failed');
+    assert.strictEqual(snap.retryAt, 2000);
+    assert.strictEqual(cameraHideFail.calls.filter(function (x) {
+        return x[0] === 'release';
+    }).length, 1);
+    snap = await harnessHideFail.controller.tick(1999);
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(snap.retryAt, 2000);
+    assert.strictEqual(displayHideFail.calls.filter(function (x) {
+        return x[0] === 'hide';
+    }).length, 1);
+    snap = await harnessHideFail.controller.tick(2000);
+    assert.strictEqual(snap.retryAt, 4000);
+    snap = await harnessHideFail.controller.tick(4000);
+    assert.strictEqual(snap.retryAt, 8000);
+    snap = await harnessHideFail.controller.tick(8000);
+    assert.strictEqual(snap.retryAt, 18000);
+    snap = await harnessHideFail.controller.tick(18000);
+    assert.strictEqual(snap.state, 'PREWARM');
+    assert.strictEqual(snap.retryAt, null);
+    assert.strictEqual(displayHideFail.calls.filter(function (x) {
+        return x[0] === 'hide';
+    }).length, 5);
+
+    const cameraReleaseFail = createFakeCamera({ failRelease: 1 });
+    const displayReleaseFail = createFakeDisplay();
+    const harnessReleaseFail = makeController(cameraReleaseFail, displayReleaseFail, 1000);
+    snap = await harnessReleaseFail.controller.setConfig({
+        mgu: { enabled: false, x: 640, y: 432, w: 640, h: 240, radius: 16 },
+        cluster: { enabled: false, x: 544, y: 36, w: 544, h: 204 },
+        prewarmAttach: true
+    });
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(snap.reason, 'camera_retry_wait');
+    assert.strictEqual(snap.error, 'camera_release_failed');
+    assert.strictEqual(snap.retryAt, 2000);
+    snap = await harnessReleaseFail.controller.tick(1999);
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(cameraReleaseFail.calls.filter(function (x) {
+        return x[0] === 'release';
+    }).length, 1);
+    snap = await harnessReleaseFail.controller.tick(2000);
+    assert.strictEqual(snap.state, 'DISABLED');
+    assert.strictEqual(snap.reason, 'screens_disabled');
+    assert.strictEqual(snap.retryAt, null);
+
+    const cameraYieldReleaseFail = createFakeCamera({ failRelease: 1 });
+    const displayYieldReleaseFail = createFakeDisplay();
+    const harnessYieldReleaseFail = makeController(
+        cameraYieldReleaseFail,
+        displayYieldReleaseFail,
+        1000
+    );
+    snap = await harnessYieldReleaseFail.controller.setContext({ parkingActive: true });
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(snap.reason, 'camera_retry_wait');
+    assert.strictEqual(snap.error, 'camera_release_failed');
+    snap = await harnessYieldReleaseFail.controller.tick(1999);
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(cameraYieldReleaseFail.calls.filter(function (x) {
+        return x[0] === 'release';
+    }).length, 1);
+    snap = await harnessYieldReleaseFail.controller.tick(2000);
+    assert.strictEqual(snap.state, 'YIELD');
+    assert.strictEqual(snap.reason, 'parking_active');
+
+    const cameraHideDuringFault = createFakeCamera({ failPrewarm: 1 });
+    const displayHideDuringFault = createFakeDisplay({ failHide: 1 });
+    const harnessHideDuringFault = makeController(
+        cameraHideDuringFault,
+        displayHideDuringFault,
+        1000,
+        { holdMs: 60000 }
+    );
+    snap = await harnessHideDuringFault.controller.updateIndicators(
+        { controlIndicateDirection: 1 },
+        null,
+        1000
+    );
+    assert.strictEqual(snap.state, 'FAULT');
+    assert.strictEqual(snap.reason, 'camera_retry_wait');
+    assert.strictEqual(snap.error, 'camera_unavailable');
+    assert.strictEqual(snap.retryAt, 2000);
+    snap = await harnessHideDuringFault.controller.tick(2000);
+    assert.strictEqual(snap.state, 'ACTIVE');
+    assert.strictEqual(snap.error, null);
 
     await harness3.controller.stop();
     assert.strictEqual(harness3.controller.snapshot().state, 'DISABLED');

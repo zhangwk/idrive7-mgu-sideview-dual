@@ -69,18 +69,34 @@ function createCameraSession(options) {
             setState('PREWARM', 'attached');
             return value;
         } catch (err) {
-            setState('UNCERTAIN', err.code || 'attach_failed');
+            if (cookie === null) {
+                setState('DETACHED', err.code || 'attach_failed');
+            } else {
+                setState('UNCERTAIN', err.code || 'attach_failed');
+            }
             throw err;
         }
     }
 
     async function prewarm() {
+        if (state === 'UNCERTAIN') {
+            const cleaned = await cleanupUncertain();
+            if (!cleaned) {
+                throw new CameraError('camera_uncertain', 'camera state is uncertain; cleanup required');
+            }
+        }
         await recoverStale();
         return attach();
     }
 
     async function cleanupUncertain() {
-        if (cookie === null) return false;
+        if (cookie === null) {
+            if (state === 'UNCERTAIN') {
+                setState('DETACHED', 'recovered');
+                return true;
+            }
+            return false;
+        }
         try {
             await adapter.detach(cookie);
             clearCookie();

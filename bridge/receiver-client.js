@@ -5,6 +5,7 @@ const EventEmitter = require('events').EventEmitter;
 const DEFAULT_SOCKET = '/run/sideview-dual/ctl.sock';
 const DEFAULT_HEARTBEAT_MS = 500;
 const DEFAULT_BACKOFF_MS = [1000, 2000, 4000, 10000];
+const READY_BYTE = 0x52;
 
 function createReceiverClient(options) {
     options = options || {};
@@ -29,7 +30,6 @@ function createReceiverClient(options) {
     let retryTimer = null;
     let backoffIndex = 0;
     let reconnects = 0;
-    let inbuf = Buffer.alloc(0);
     let lastError = null;
 
     function stopHeartbeat() {
@@ -59,24 +59,13 @@ function createReceiverClient(options) {
         }, delay);
     }
 
-    function handleLine(line) {
-        const text = line.replace(/\r$/, '');
-        if (text === 'R' && !ready) {
-            ready = true;
-            backoffIndex = 0;
-            client.emit('ready', { receiver: client.snapshot() });
-        }
-    }
-
     function onData(chunk) {
-        inbuf = inbuf.length ? Buffer.concat([inbuf, chunk]) : chunk;
-        while (true) {
-            const pos = inbuf.indexOf(10);
-            if (pos < 0) break;
-            const line = inbuf.slice(0, pos).toString('utf8');
-            inbuf = inbuf.slice(pos + 1);
-            handleLine(line);
-        }
+        if (ready || !chunk) return;
+        const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (data.indexOf(READY_BYTE) < 0) return;
+        ready = true;
+        backoffIndex = 0;
+        client.emit('ready', { receiver: client.snapshot() });
     }
 
     function openSocket() {
@@ -97,7 +86,6 @@ function createReceiverClient(options) {
         socket = s;
         connected = false;
         ready = false;
-        inbuf = Buffer.alloc(0);
 
         s.on('connect', function () {
             if (socket !== s) return;
@@ -128,7 +116,6 @@ function createReceiverClient(options) {
             socket = null;
             connected = false;
             ready = false;
-            inbuf = Buffer.alloc(0);
             if (active && !reported) {
                 reported = true;
                 client.emit('unavailable', {
@@ -164,7 +151,6 @@ function createReceiverClient(options) {
             socket = null;
             connected = false;
             ready = false;
-            inbuf = Buffer.alloc(0);
             if (s.writable) {
                 s.write('S\n');
                 s.end();

@@ -265,13 +265,17 @@ function createMguClient(options) {
         inbuf = Buffer.alloc(0);
 
         s.on('connect', function () {
+            if (socket !== s) return;
             connected = true;
             lastError = null;
             if (typeof s.setNoDelay === 'function') s.setNoDelay(true);
             write(buildMessage(TYPES.HELLO, helloPayload(appId)));
         });
-        s.on('data', onData);
+        s.on('data', function (chunk) {
+            if (socket === s) onData(chunk);
+        });
         s.on('error', function (err) {
+            if (socket !== s) return;
             lastError = (err && err.code) ? err.code : 'socket_error';
             if (!connected && index + 1 < socketPaths.length) {
                 switched = true;
@@ -280,9 +284,10 @@ function createMguClient(options) {
             failConnection(lastError);
         });
         s.on('close', function () {
+            if (socket !== s) return;
             var wasReady = ready;
             stopGrabTimer();
-            if (socket === s) socket = null;
+            socket = null;
             connected = false;
             native = false;
             ready = false;

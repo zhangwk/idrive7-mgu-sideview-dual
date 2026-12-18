@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('assert');
+const path = require('path');
 const platformModule = require('../app/package/javascript/platform/oap');
 
 function flush() {
@@ -83,13 +84,15 @@ function createProxy(state, kind, options) {
     };
 
     if (kind === 'camera') {
-        proxy.currentState = createField(state, 'currentState', {
-            subscribeResult: opts.cameraSubscribeResult,
-            value: {
+        const cameraStateValue = typeof opts.cameraStateValue !== 'undefined' ?
+            opts.cameraStateValue : {
                 application: 'DR_STANDBY',
                 mode: 'MODE_MOSAIK',
                 perspective: 7
-            }
+            };
+        proxy.currentState = createField(state, 'currentState', {
+            subscribeResult: opts.cameraSubscribeResult,
+            value: cameraStateValue
         });
     } else {
         proxy.StatusFunctionsIndicators = createField(state, 'StatusFunctionsIndicators', {
@@ -176,6 +179,7 @@ module.exports = async function run() {
     assert.strictEqual(platformModule.LIGHT_INTERFACE, 'de.bmw.body.Light');
     assert.strictEqual(platformModule.ICAM_INSTANCE, '1');
     assert.strictEqual(platformModule.LIGHT_INSTANCE, '1');
+    assert.strictEqual(platformModule.APP_ROOT, path.resolve(__dirname, '..', 'app', 'package'));
     assert.deepStrictEqual(platformModule.WIRE_VALUES, {
         CLIENT_INDIRECT: 1,
         DR_ACTIVE: 51,
@@ -255,6 +259,60 @@ module.exports = async function run() {
     await asyncId.platform.shutdown();
     assert.deepStrictEqual(asyncId.camera.currentState.calls.unsubscribe, [91]);
     assert.deepStrictEqual(asyncId.light.StatusFunctionsIndicators2.calls.unsubscribe, [92]);
+
+    const nestedCameraStates = [
+        {
+            value: {
+                currentState: [{
+                    application: 'DR_ACTIVE',
+                    mode: 'MODE_MOSAIK',
+                    perspective: 3
+                }]
+            },
+            expected: { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: 3 }
+        },
+        {
+            value: {
+                v: [{
+                    application: 'DR_STANDBY',
+                    mode: 'MODE_MOSAIK',
+                    perspective: 7
+                }]
+            },
+            expected: { application: 'DR_STANDBY', mode: 'MODE_MOSAIK', perspective: 7 }
+        },
+        {
+            value: {
+                value: [{
+                    application: 'DR_ACTIVE',
+                    mode: 'MODE_MOSAIK',
+                    perspective: 4
+                }]
+            },
+            expected: { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: 4 }
+        },
+        {
+            value: [{
+                currentState: {
+                    value: [{
+                        application: 'DR_STANDBY',
+                        mode: 'MODE_MOSAIK',
+                        perspective: 3
+                    }]
+                }
+            }],
+            expected: { application: 'DR_STANDBY', mode: 'MODE_MOSAIK', perspective: 3 }
+        }
+    ];
+    for (let i = 0; i < nestedCameraStates.length; i += 1) {
+        const nested = createPlatform({
+            cameraStateValue: nestedCameraStates[i].value
+        });
+        await nested.platform.init();
+        await flush();
+        assert.deepStrictEqual(nested.platform.getCameraState(), nestedCameraStates[i].expected);
+        await nested.platform.shutdown();
+    }
 
     const unavailable = platformModule.createOapPlatform({
         oapSdk: null,
