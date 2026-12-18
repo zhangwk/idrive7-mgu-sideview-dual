@@ -2,7 +2,7 @@
 const net = require('net');
 const EventEmitter = require('events').EventEmitter;
 
-const DEFAULT_SOCKET = '/run/sideview-dual/ctl.sock';
+const DEFAULT_SOCKET = '/dev/shm/sideview-dual/ctl.sock';
 const DEFAULT_HEARTBEAT_MS = 500;
 const DEFAULT_BACKOFF_MS = [1000, 2000, 4000, 10000];
 const READY_BYTE = 0x52;

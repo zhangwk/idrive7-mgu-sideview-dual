@@ -97,87 +97,174 @@ function connectClient(socketPath) {
     });
 }
 
+function expectError(promise, code) {
+    return promise.then(function () {
+        throw new Error('expected rejection: ' + code);
+    }, function (err) {
+        assert.strictEqual(err.code, code);
+        return err;
+    });
+}
+
 module.exports = async function run() {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sideview-control-'));
-    const sock = path.join(tmpDir, 'control.sock');
-    const coordinator = createFakeCoordinator();
-    const server = controlServer.createControlServer({
-        socketPath: sock,
-        coordinator: coordinator
-    });
-    await server.listen();
-    const first = await connectClient(sock);
-    const second = await connectClient(sock);
     try {
-        first.send({ cmd: 'status' });
-        let response = await first.nextLine();
-        assert.strictEqual(response.ok, true);
-        assert.strictEqual(response.status.perspective, 3);
-
-        first.send({ cmd: 'configure', config: { mgu: { enabled: false } } });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, true);
-        assert.deepStrictEqual(coordinator.calls[coordinator.calls.length - 1], [
-            'configure', { mgu: { enabled: false } }
-        ]);
-
-        first.send({ cmd: 'show', perspective: 3 });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, true);
-        assert.strictEqual(response.status.perspective, 3);
-
-        first.send({ cmd: 'hide' });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, true);
-        assert.strictEqual(response.status.visible, false);
-
-        first.send('not json\n');
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, false);
-        assert.strictEqual(response.error, 'invalid_command');
-
-        first.send({ cmd: 'unknown' });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, false);
-        assert.strictEqual(response.error, 'invalid_command');
-
-        first.send({ cmd: 'configure', config: { mgu: { enabled: 'bad' } } });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, false);
-        assert.strictEqual(response.error, 'invalid_config');
-
-        first.send({ cmd: 'show', perspective: 2 });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, false);
-        assert.strictEqual(response.error, 'invalid_perspective');
-
-        first.send({ cmd: 'show', perspective: 9 });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, false);
-        assert.strictEqual(response.error, 'not_ready');
-
-        first.send({ cmd: 'show', perspective: 8 });
-        response = await first.nextLine();
-        assert.strictEqual(response.ok, false);
-        assert.strictEqual(response.error, 'internal_error');
-
-        server.broadcastEvent('mgu_unavailable', {
-            code: 'mgu_unavailable',
-            reason: 'socket_error'
+        const runDir = path.join(tmpDir, 'run');
+        const sock = path.join(runDir, 'control.sock');
+        const coordinator = createFakeCoordinator();
+        const server = controlServer.createControlServer({
+            socketPath: sock,
+            coordinator: coordinator
         });
-        const event1 = await first.nextLine();
-        const event2 = await second.nextLine();
-        assert.deepStrictEqual(event1, {
-            code: 'mgu_unavailable',
-            reason: 'socket_error',
-            event: 'mgu_unavailable'
-        });
-        assert.deepStrictEqual(event2, event1);
-    } finally {
-        first.socket.destroy();
-        second.socket.destroy();
-        await server.close();
+        await server.listen();
+        try {
+            assert.strictEqual(fs.statSync(runDir).mode & 0o777, 0o700);
+
+            const competing = controlServer.createControlServer({
+                socketPath: sock,
+                coordinator: createFakeCoordinator()
+            });
+            const inUse = await expectError(competing.listen(), 'control_socket_in_use');
+            assert.ok(inUse.message.indexOf('already in use') >= 0);
+            assert.strictEqual(competing.snapshot().listening, false);
+            await competing.close();
+
+            const first = await connectClient(sock);
+            const second = await connectClient(sock);
+            try {
+                first.send({ cmd: 'status' });
+                let response = await first.nextLine();
+                assert.strictEqual(response.ok, true);
+                assert.strictEqual(response.status.perspective, 3);
+
+                first.send({ cmd: 'configure', config: { mgu: { enabled: false } } });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, true);
+                assert.deepStrictEqual(coordinator.calls[coordinator.calls.length - 1], [
+                    'configure', { mgu: { enabled: false } }
+                ]);
+
+                first.send({ cmd: 'show', perspective: 3 });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, true);
+                assert.strictEqual(response.status.perspective, 3);
+
+                first.send({ cmd: 'hide' });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, true);
+                assert.strictEqual(response.status.visible, false);
+
+                first.send('not json\n');
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, false);
+                assert.strictEqual(response.error, 'invalid_command');
+
+                first.send({ cmd: 'unknown' });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, false);
+                assert.strictEqual(response.error, 'invalid_command');
+
+                first.send({ cmd: 'configure', config: { mgu: { enabled: 'bad' } } });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, false);
+                assert.strictEqual(response.error, 'invalid_config');
+
+                first.send({ cmd: 'show', perspective: 2 });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, false);
+                assert.strictEqual(response.error, 'invalid_perspective');
+
+                first.send({ cmd: 'show', perspective: 9 });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, false);
+                assert.strictEqual(response.error, 'not_ready');
+
+                first.send({ cmd: 'show', perspective: 8 });
+                response = await first.nextLine();
+                assert.strictEqual(response.ok, false);
+                assert.strictEqual(response.error, 'internal_error');
+
+                server.broadcastEvent('mgu_unavailable', {
+                    code: 'mgu_unavailable',
+                    reason: 'socket_error'
+                });
+                const event1 = await first.nextLine();
+                const event2 = await second.nextLine();
+                assert.deepStrictEqual(event1, {
+                    code: 'mgu_unavailable',
+                    reason: 'socket_error',
+                    event: 'mgu_unavailable'
+                });
+                assert.deepStrictEqual(event2, event1);
+            } finally {
+                first.socket.destroy();
+                second.socket.destroy();
+            }
+        } finally {
+            await server.close();
+        }
         assert.strictEqual(fs.existsSync(sock), false);
+
+        const staleSock = path.join(tmpDir, 'stale.sock');
+        const original = controlServer.createControlServer({
+            socketPath: staleSock,
+            coordinator: createFakeCoordinator()
+        });
+        await original.listen();
+        fs.renameSync(staleSock, path.join(tmpDir, 'renamed.sock'));
+        await original.close();
+        const stalePath = path.join(tmpDir, 'renamed.sock');
+        assert.strictEqual(fs.lstatSync(stalePath).isSocket(), true);
+
+        const replacement = controlServer.createControlServer({
+            socketPath: stalePath,
+            coordinator: createFakeCoordinator()
+        });
+        await replacement.listen();
+        const staleClient = await connectClient(stalePath);
+        try {
+            staleClient.send({ cmd: 'status' });
+            const response = await staleClient.nextLine();
+            assert.strictEqual(response.ok, true);
+        } finally {
+            staleClient.socket.destroy();
+            await replacement.close();
+        }
+        assert.strictEqual(fs.existsSync(stalePath), false);
+
+        const regularPath = path.join(tmpDir, 'regular-file');
+        fs.writeFileSync(regularPath, 'keep', 'utf8');
+        const regularServer = controlServer.createControlServer({
+            socketPath: regularPath,
+            coordinator: createFakeCoordinator()
+        });
+        await expectError(regularServer.listen(), 'control_socket_not_socket');
+        assert.strictEqual(fs.readFileSync(regularPath, 'utf8'), 'keep');
+        await regularServer.close();
+
+        const directoryPath = path.join(tmpDir, 'directory-path');
+        fs.mkdirSync(directoryPath);
+        const directoryServer = controlServer.createControlServer({
+            socketPath: directoryPath,
+            coordinator: createFakeCoordinator()
+        });
+        await expectError(directoryServer.listen(), 'control_socket_not_socket');
+        assert.strictEqual(fs.lstatSync(directoryPath).isDirectory(), true);
+        await directoryServer.close();
+
+        const linkTarget = path.join(tmpDir, 'link-target');
+        fs.writeFileSync(linkTarget, 'target', 'utf8');
+        const linkPath = path.join(tmpDir, 'control-link');
+        fs.symlinkSync(linkTarget, linkPath);
+        const linkServer = controlServer.createControlServer({
+            socketPath: linkPath,
+            coordinator: createFakeCoordinator()
+        });
+        await expectError(linkServer.listen(), 'control_socket_not_socket');
+        assert.strictEqual(fs.lstatSync(linkPath).isSymbolicLink(), true);
+        assert.strictEqual(fs.readFileSync(linkTarget, 'utf8'), 'target');
+        await linkServer.close();
+    } finally {
         removeDir(tmpDir);
     }
 };

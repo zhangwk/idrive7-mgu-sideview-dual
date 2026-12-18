@@ -75,7 +75,15 @@ function createRuntime(options) {
             cookieStore: cookieStore,
             warmupMs: opts.warmupMs,
             now: now,
-            onState: opts.onCameraState
+            onState: opts.onCameraState,
+            getState: function () {
+                return platform && typeof platform.getCameraState === 'function' ?
+                    platform.getCameraState() : null;
+            },
+            getProxyState: function () {
+                return platform && typeof platform.getCameraProxyState === 'function' ?
+                    platform.getCameraProxyState() : null;
+            }
         });
     }
 
@@ -321,6 +329,16 @@ function createRuntime(options) {
                 return null;
             })
             .then(function () {
+                if (camera && typeof camera.recoverStale === 'function') {
+                    return Promise.resolve(camera.recoverStale()).catch(function (err) {
+                        recordError(err);
+                        logger.warn('camera stale recovery failed: ' + lastError);
+                        return null;
+                    });
+                }
+                return null;
+            })
+            .then(function () {
                 return bridge && typeof bridge.start === 'function' ? bridge.start() : null;
             })
             .then(function () {
@@ -369,7 +387,17 @@ function createRuntime(options) {
                     indicatorAdapter.stop() : null;
             });
             step('controller', function () {
-                return controller && typeof controller.stop === 'function' ? controller.stop() : null;
+                const stopController = controller && typeof controller.stop === 'function' ?
+                    Promise.resolve(controller.stop()) : Promise.resolve();
+                return stopController.then(function () {
+                    if (camera && typeof camera.cleanupStale === 'function') {
+                        return Promise.resolve(camera.cleanupStale()).catch(function (err) {
+                            recordError(err);
+                            logger.warn('camera stale cleanup failed: ' + lastError);
+                        });
+                    }
+                    return null;
+                });
             });
             step('bridge', function () {
                 return bridge && typeof bridge.stop === 'function' ? bridge.stop() : null;

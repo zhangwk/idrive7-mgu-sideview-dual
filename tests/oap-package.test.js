@@ -77,12 +77,12 @@ module.exports = async function run() {
     const manifest = readJson('manifest.json');
     const manifestText = JSON.stringify(manifest);
     assert.strictEqual(manifestText.indexOf('Vehicle2'), -1);
-    assert.strictEqual(manifestText.indexOf('cameraProxyState'), -1);
-    assert.strictEqual(manifestText.indexOf('streamInfo'), -1);
     const icam = manifest.proxies['de.bmw.infotainment.video.cameraproxy.ICAM2Proxy'];
     assert.ok(icam);
     assert.strictEqual(icam.instances, '1');
     assert.strictEqual(icam.attributes.currentState, 'rs');
+    assert.strictEqual(icam.attributes.cameraProxyState, 'rs');
+    assert.strictEqual(icam.attributes.streamInfo, 'rs');
     assert.strictEqual(icam.methods.indexOf('clientAttach') >= 0, true);
     assert.strictEqual(icam.methods.indexOf('changeState') >= 0, true);
     assert.strictEqual(icam.methods.indexOf('clientDetach') >= 0, true);

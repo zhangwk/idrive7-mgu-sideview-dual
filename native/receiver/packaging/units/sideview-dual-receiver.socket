@@ -2,7 +2,7 @@
 Description=Side View Dual receiver control socket
 
 [Socket]
-ListenStream=/run/sideview-dual/ctl.sock
+ListenStream=/dev/shm/sideview-dual/ctl.sock
 SocketMode=0660
 SocketGroup=tm_oap_app
 DirectoryMode=0755

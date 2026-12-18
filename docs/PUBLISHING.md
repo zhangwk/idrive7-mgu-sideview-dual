@@ -36,8 +36,8 @@ npm run package:release
 
 输出到 `dist/`：
 
-- `sideview-dual-tool@0.1.3.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
-- `sideview_dual@0.1.3.tgz`：扁平 OAP 应用包，`package.json` 位于 tgz 根目录。
+- `sideview-dual-tool@0.1.4.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
+- `sideview_dual@0.1.4.tgz`：扁平 OAP 应用包，`package.json` 位于 tgz 根目录。
 - `sideview-dual-tool.png`：receiver 工具图标，最大 128 KiB；打包脚本会校验 PNG 签名并写入 SHA256。
 - `catalog.json`：schema 2 目录，声明两个组件、版本、sha256、size、下载 URL，以及工具的 `icon` / `iconSha256`。
 
@@ -49,8 +49,8 @@ npm run package:release
 
 - 标签必须是 `catalog`。
 - Release 名称也建议为 `catalog`。
-- 上传 `dist/sideview-dual-tool@0.1.3.tgz`。
-- 上传 `dist/sideview_dual@0.1.3.tgz`。
+- 上传 `dist/sideview-dual-tool@0.1.4.tgz`。
+- 上传 `dist/sideview_dual@0.1.4.tgz`。
 - 上传 `dist/sideview-dual-tool.png`。
 - 最后上传 `dist/catalog.json`。
 
@@ -62,7 +62,7 @@ python3 tools/upload-release.py
 
 脚本从 `GITHUB_TOKEN` 或 `GH_TOKEN` 读取 token；未设置时不回显地提示输入。它只会删除 `catalog` Release 中当前目录声明的资产以及旧 `.tgz`、`.png`，然后按工具包、应用包、工具图标、`catalog.json` 的顺序上传，不在终端或文件里保存 token。
 
-不要创建 `v0.1.3` 或 `0.1.3` 之类的版本 Release 来代替 `catalog`。mgu-store 读取的是 `catalog` Release 里的 `catalog.json`；只有 catalog 中没有该文件时才会扫描 Release assets 中的 `<id>@<x.y.z>.tgz`。
+不要创建 `v0.1.4` 或 `0.1.4` 之类的版本 Release 来代替 `catalog`。mgu-store 读取的是 `catalog` Release 里的 `catalog.json`；只有 catalog 中没有该文件时才会扫描 Release assets 中的 `<id>@<x.y.z>.tgz`。
 
 `catalog.json` 中的下载地址固定为：
 
@@ -91,7 +91,7 @@ catalog 中 `sideview_dual` 应用声明：
 ```json
 {
   "requires": {
-    "sideview-dual-tool": "0.1.3"
+    "sideview-dual-tool": "0.1.4"
   }
 }
 ```

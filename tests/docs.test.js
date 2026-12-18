@@ -8,6 +8,8 @@ const ROOT = path.join(__dirname, '..');
 const DEPLOYMENT = path.join(ROOT, 'docs', 'deployment.md');
 const ACCEPTANCE = path.join(ROOT, 'docs', 'vehicle-acceptance.md');
 const PUBLISHING = path.join(ROOT, 'docs', 'PUBLISHING.md');
+const README = path.join(ROOT, 'README.md');
+const SPEC = path.join(ROOT, 'docs', 'superpowers', 'specs', '2026-12-16-sideview-dual-design.md');
 
 function read(file) {
     assert.strictEqual(fs.existsSync(file), true, 'missing ' + file);
@@ -26,15 +28,15 @@ module.exports = async function run() {
     const deployment = read(DEPLOYMENT);
     const acceptance = read(ACCEPTANCE);
     const publishing = read(PUBLISHING);
+    const readme = read(README);
+    const spec = read(SPEC);
 
     [
-        '/var/opt/sideview-dual/current/',
-        '/var/opt/sideview-dual/data/',
-        '/run/sideview-dual/',
-        '/dev/shm/mgu-video-sideview-dual',
-        '/run/sideview-dual/ctl.sock',
-        '/run/sideview-dual/control.sock',
-        '/var/opt/sideview-dual/current/bridge/main.js'
+        '/var/opt/sideview-dual-tool/current/',
+        '/var/opt/sideview-dual-tool/current/bridge/main.js',
+        '/dev/shm/sideview-dual/ctl.sock',
+        '<dataDir>/control.sock',
+        '/dev/shm/mgu-video-sideview-dual'
     ].forEach(function (value) {
         has(deployment, value, 'deployment fixed path');
     });
@@ -43,10 +45,11 @@ module.exports = async function run() {
         'sideview-dual-receiver.service',
         'sideview-dual-receiver.socket',
         'prepare-video-ring.sh',
-        'ExecStartPre=+/bin/sh /var/opt/sideview-dual/current/prepare-video-ring.sh',
-        'ExecStart=/var/opt/sideview-dual/current/sideview-dual-receiver',
-        'ExecStopPost=+/bin/rm -f /dev/shm/mgu-video-sideview-dual',
-        'ListenStream=/run/sideview-dual/ctl.sock'
+        'ExecStartPre=+/bin/sh /var/opt/sideview-dual-tool/current/prepare-video-ring.sh',
+        'ExecStart=/var/opt/sideview-dual-tool/current/sideview-dual-receiver',
+        'Restart=on-failure',
+        'RestartSec=5',
+        'ListenStream=/dev/shm/sideview-dual/ctl.sock'
     ].forEach(function (value) {
         has(deployment, value, 'deployment receiver packaging');
     });
@@ -74,9 +77,10 @@ module.exports = async function run() {
         'make -C native/receiver receiver',
         'npm run package:release',
         'catalog.json',
-        'sideview-dual-tool@0.1.3.tgz',
-        'sideview_dual@0.1.3.tgz',
+        'sideview-dual-tool@0.1.4.tgz',
+        'sideview_dual@0.1.4.tgz',
         'sideview-dual-tool.png',
+        '"sideview-dual-tool": "0.1.4"',
         '公共仓库无需 token'
     ].forEach(function (value) {
         has(publishing, value, 'publishing guide');
@@ -157,6 +161,44 @@ module.exports = async function run() {
 
     has(acceptance, '`mgu-render` 接受 `matrix=1`', 'vehicle acceptance shm matrix');
     has(acceptance, '无花屏、无黑屏、无视频丢失', 'vehicle acceptance shm matrix result');
+
+    [
+        '本仓库为本人使用，不保证任何可用性',
+        '给 AI Agent 的提示',
+        '来源类型必须选择 **Releases**',
+        '不要选择 Branch/Tags',
+        '<dataDir>/control.sock',
+        '/dev/shm/sideview-dual/ctl.sock',
+        '/var/opt/sideview-dual-tool/current/'
+    ].forEach(function (value) {
+        has(readme, value, 'README');
+    });
+
+    [
+        '<dataDir>/control.sock',
+        '随后始终 detach',
+        'turnview_conflict'
+    ].forEach(function (value) {
+        has(spec, value, 'design spec');
+    });
+
+    const documents = [
+        ['deployment', deployment],
+        ['publishing', publishing],
+        ['vehicle acceptance', acceptance],
+        ['README', readme],
+        ['design spec', spec]
+    ];
+    [
+        '/var/opt/sideview-dual/',
+        '/run/sideview-dual/',
+        '0.1.3',
+        'ExecStopPost='
+    ].forEach(function (token) {
+        documents.forEach(function (item) {
+            hasNot(item[1], token, item[0] + ' legacy path or directive');
+        });
+    });
 
     const forbidden = [
         'T' + 'BD',

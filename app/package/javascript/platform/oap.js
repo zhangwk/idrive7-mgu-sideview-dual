@@ -156,39 +156,124 @@ function wirePerspective(value) {
     return isNaN(parsed) ? value : parsed;
 }
 
-function normalizeCameraState(value) {
-    let v = value;
+function firstPresent(value) {
+    if (!Array.isArray(value)) return value;
+    for (let i = 0; i < value.length; i += 1) {
+        if (value[i] !== undefined && value[i] !== null) return value[i];
+    }
+    return undefined;
+}
+
+function unwrapSomeipScalar(value) {
+    let current = value;
     for (let depth = 0; depth < 16; depth += 1) {
-        if (Array.isArray(v)) {
-            let next = undefined;
-            for (let i = 0; i < v.length; i += 1) {
-                if (v[i] !== undefined && v[i] !== null) {
-                    next = v[i];
-                    break;
-                }
-            }
-            if (next === undefined) return null;
-            v = next;
+        if (Array.isArray(current)) {
+            current = firstPresent(current);
+            if (current === undefined) return null;
             continue;
         }
-        if (!v || typeof v !== 'object') return null;
-        if (v.currentState !== undefined) {
-            v = v.currentState;
+        if (!current || typeof current !== 'object') return current;
+        if (current.currentState !== undefined) {
+            current = current.currentState;
             continue;
         }
-        if (v.v !== undefined) {
-            v = v.v;
+        if (current.v !== undefined) {
+            current = current.v;
             continue;
         }
-        if (v.application === undefined && v.value !== undefined) {
-            v = v.value;
+        if (current.name !== undefined) {
+            current = current.name;
             continue;
         }
-        return {
-            application: v.application,
-            mode: v.mode,
-            perspective: v.perspective
-        };
+        if (current.value !== undefined) {
+            current = current.value;
+            continue;
+        }
+        return current;
+    }
+    return null;
+}
+
+function unwrapCameraPayload(value) {
+    let current = value;
+    for (let depth = 0; depth < 16; depth += 1) {
+        if (Array.isArray(current)) {
+            current = firstPresent(current);
+            if (current === undefined) return null;
+            continue;
+        }
+        if (!current || typeof current !== 'object') return current;
+        if (current.currentState !== undefined) {
+            current = current.currentState;
+            continue;
+        }
+        if (current.v !== undefined) {
+            current = current.v;
+            continue;
+        }
+        if (current.application !== undefined) return current;
+        if (current.value !== undefined) {
+            current = current.value;
+            continue;
+        }
+        if (current.name !== undefined) {
+            current = current.name;
+            continue;
+        }
+        return current;
+    }
+    return null;
+}
+
+function normalizeCameraState(value) {
+    const payload = unwrapCameraPayload(value);
+    if (payload === undefined || payload === null) return null;
+    if (!payload || typeof payload !== 'object') return payload;
+    if (payload.application === undefined) {
+        const scalar = unwrapSomeipScalar(payload);
+        return scalar && typeof scalar === 'object' ? null : scalar;
+    }
+    return {
+        application: unwrapSomeipScalar(payload.application),
+        mode: unwrapSomeipScalar(payload.mode),
+        perspective: unwrapSomeipScalar(payload.perspective)
+    };
+}
+
+function normalizeCameraProxyState(value) {
+    const normalized = unwrapSomeipScalar(value);
+    if (normalized === undefined || normalized === null) return null;
+    if (normalized && typeof normalized === 'object') return Object.assign({}, normalized);
+    return normalized;
+}
+
+function normalizeStreamInfo(value) {
+    let current = value;
+    for (let depth = 0; depth < 16; depth += 1) {
+        if (Array.isArray(current)) {
+            current = firstPresent(current);
+            if (current === undefined) return null;
+            continue;
+        }
+        if (!current || typeof current !== 'object') return null;
+        if (current.imageWidth !== undefined ||
+            current.imageHeight !== undefined ||
+            current.framesPerSecond !== undefined) {
+            return Object.assign({}, current);
+        }
+        if (current.currentState !== undefined) {
+            current = current.currentState;
+            continue;
+        }
+        if (current.v !== undefined) {
+            current = current.v;
+            continue;
+        }
+        if (current.value !== undefined) {
+            current = current.value;
+            continue;
+        }
+        return Object.assign({}, current);
     }
     return null;
 }
@@ -359,47 +444,74 @@ function createOapPlatform(options) {
     const nativeTick = opts.nativeTick || createNativeTick(opts);
     let cameraNative = null;
     let lightNative = null;
-    let cameraSubscription = null;
+    let cameraSubscriptions = [];
     let cameraState = null;
+    let cameraProxyState = null;
+    let streamInfo = null;
     let ready = false;
     let lastError = null;
     let initPromise = null;
     let shutdownPromise = null;
 
     function updateCameraState(value) {
+        if (!cameraNative) return;
         const normalized = normalizeCameraState(value);
-        if (normalized) cameraState = normalized;
+        if (normalized !== null && normalized !== undefined) cameraState = normalized;
     }
 
-    function subscribeCameraState(proxy) {
-        const field = proxy && proxy.currentState;
+    function updateCameraProxyState(value) {
+        if (!cameraNative) return;
+        const normalized = normalizeCameraProxyState(value);
+        if (normalized !== null && normalized !== undefined) cameraProxyState = normalized;
+    }
+
+    function updateStreamInfo(value) {
+        if (!cameraNative) return;
+        const normalized = normalizeStreamInfo(value);
+        if (normalized !== null && normalized !== undefined) streamInfo = normalized;
+    }
+
+    function subscribeCameraField(field, listener, label) {
         if (!field) return;
         if (typeof field.subscribe === 'function') {
-            cameraSubscription = createFieldSubscription(
+            cameraSubscriptions.push(createFieldSubscription(
                 field,
-                updateCameraState,
+                listener,
                 logger,
-                'ICAM2Proxy currentState subscribe failed:'
-            );
+                label + ' subscribe failed:'
+            ));
         }
         if (typeof field.getValue === 'function') {
             Promise.resolve().then(function () {
                 return field.getValue(3000);
-            }).then(updateCameraState, function (err) {
-                logWarning(logger, 'ICAM2Proxy currentState read failed:', err);
+            }).then(function (value) {
+                if (cameraNative) listener(value);
+            }, function (err) {
+                logWarning(logger, label + ' read failed:', err);
             });
         }
     }
 
-    function cancelCameraSubscription() {
-        const current = cameraSubscription;
-        cameraSubscription = null;
-        if (!current) return Promise.resolve();
-        return Promise.resolve().then(function () {
-            return current.cancel();
-        }).catch(function (err) {
-            logWarning(logger, 'ICAM2Proxy currentState unsubscribe failed:', err);
-        });
+    function subscribeCameraState(proxy) {
+        if (!proxy) return;
+        subscribeCameraField(proxy.currentState, updateCameraState,
+            'ICAM2Proxy currentState');
+        subscribeCameraField(proxy.cameraProxyState, updateCameraProxyState,
+            'ICAM2Proxy cameraProxyState');
+        subscribeCameraField(proxy.streamInfo, updateStreamInfo,
+            'ICAM2Proxy streamInfo');
+    }
+
+    function cancelCameraSubscriptions() {
+        const current = cameraSubscriptions;
+        cameraSubscriptions = [];
+        return Promise.all(current.map(function (subscription) {
+            return Promise.resolve().then(function () {
+                return subscription.cancel();
+            }).catch(function (err) {
+                logWarning(logger, 'ICAM2Proxy unsubscribe failed:', err);
+            });
+        }));
     }
 
     const cameraProxy = {
@@ -448,7 +560,7 @@ function createOapPlatform(options) {
     };
 
     function cancelAllSubscriptions() {
-        const jobs = [cancelCameraSubscription()];
+        const jobs = [cancelCameraSubscriptions()];
         jobs.push(lightProxy.StatusFunctionsIndicators.cancel());
         jobs.push(lightProxy.StatusFunctionsIndicators2.cancel());
         return Promise.all(jobs.map(function (job) {
@@ -487,7 +599,7 @@ function createOapPlatform(options) {
                     const pendingCamera = cameraNative;
                     cameraNative = null;
                     lightNative = null;
-                    cancelCameraSubscription().catch(function () {});
+                    cancelCameraSubscriptions().catch(function () {});
                     if (pendingCamera && typeof pendingCamera.shutdown === 'function') {
                         try { pendingCamera.shutdown(); } catch (cleanupErr) { /* best effort */ }
                     }
@@ -497,12 +609,24 @@ function createOapPlatform(options) {
             return initPromise;
         },
         getCameraState: function () {
-            if (!cameraState) return null;
+            if (cameraState === null || cameraState === undefined) return null;
+            if (!cameraState || typeof cameraState !== 'object') return cameraState;
             return {
                 application: cameraState.application,
                 mode: cameraState.mode,
                 perspective: cameraState.perspective
             };
+        },
+        getCameraProxyState: function () {
+            if (cameraProxyState === null || cameraProxyState === undefined) return null;
+            if (cameraProxyState && typeof cameraProxyState === 'object') {
+                return Object.assign({}, cameraProxyState);
+            }
+            return cameraProxyState;
+        },
+        getStreamInfo: function () {
+            if (!streamInfo || typeof streamInfo !== 'object') return streamInfo;
+            return Object.assign({}, streamInfo);
         },
         cameraProxy: cameraProxy,
         lightProxy: lightProxy,
@@ -524,6 +648,8 @@ function createOapPlatform(options) {
                 lightNative = null;
                 cameraNative = null;
                 cameraState = null;
+                cameraProxyState = null;
+                streamInfo = null;
                 ready = false;
                 initPromise = null;
                 shutdownPromise = null;
@@ -536,6 +662,8 @@ function createOapPlatform(options) {
                 camera: !!cameraNative,
                 light: !!lightNative,
                 cameraState: api.getCameraState(),
+                cameraProxyState: api.getCameraProxyState(),
+                streamInfo: api.getStreamInfo(),
                 lastError: lastError
             };
         }

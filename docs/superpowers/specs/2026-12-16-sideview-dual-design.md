@@ -171,7 +171,7 @@ OAP 应用通过以下接口控制摄像头：
 
 OAP 应用与 `sideview-dual-bridge` 使用本地 Unix socket：
 
-- 路径：`/run/sideview-dual/control.sock`
+- 路径：`<dataDir>/control.sock`
 - 协议：UTF-8 JSON Lines，每行一条消息
 - 命令：
   - `configure`：更新车机屏几何参数和仪表屏/车机屏显示开关。
@@ -223,7 +223,7 @@ OAP 应用与 `sideview-dual-bridge` 使用本地 Unix socket：
 | `DISABLED` | 两块屏都关闭 | 释放 | 停止 | 全部隐藏 |
 | `PREWARM` | 功能启用、无原厂占用、无转向灯 | attach，保持原有 `DR_STANDBY`，不调用 `changeState` | 运行 | 全部隐藏 |
 | `ACTIVE` | 有有效转向灯、至少一块屏启用、无原厂占用 | `DR_ACTIVE` | 运行 | 在启用屏幕显示 |
-| `YIELD` | 原厂 360/泊车/倒车占用 | 若曾进入 `ACTIVE` 先 `DR_STANDBY`，必要时 detach | 停止 | 全部隐藏 |
+| `YIELD` | 原厂 360/泊车/倒车占用 | 若曾进入 `ACTIVE` 先 `DR_STANDBY`，随后始终 detach | 停止 | 全部隐藏 |
 | `FAULT` | 接收器、helper 或摄像头会话故障 | 释放 | 停止或退避重启 | 全部隐藏 |
 
 状态说明：
@@ -251,8 +251,10 @@ OAP 应用与 `sideview-dual-bridge` 使用本地 Unix socket：
 
 - 立即隐藏仪表屏和车机屏上的本应用画面。
 - 停止本应用 AVB 接收器，避免与原厂视频流竞争。
-- 如果本应用曾请求 `DR_ACTIVE`，先将摄像头会话切到 `DR_STANDBY`；原厂需要独占时执行 `clientDetach`。未进入过 `ACTIVE` 的 `PREWARM` 会话可以直接释放。
+- 如果本应用曾请求 `DR_ACTIVE`，先将摄像头会话切到 `DR_STANDBY`；随后无论会话处于 `ACTIVE`、`PREWARM` 还是已经回到 `DR_STANDBY`，都执行 `clientDetach` 释放摄像头会话。
 - 不弹出遮挡原厂画面的提示。
+
+检测到 Turn View 冲突时同样立即隐藏两屏并释放摄像头会话，进入 `FAULT` 状态并上报 `turnview_conflict`，不持续占用摄像头。
 
 原厂功能退出后：
 

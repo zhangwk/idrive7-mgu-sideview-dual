@@ -199,17 +199,49 @@ function createController(options) {
                 return;
             }
             displayFailure = null;
+
+            if (priority.reason === 'turnview_conflict') {
+                const releaseErr = await attemptRelease();
+                if (releaseErr) {
+                    await failCamera(releaseErr, at, { hide: false });
+                    return;
+                }
+                cameraFailure = null;
+                setState('FAULT', 'turnview_conflict', 'turnview_conflict', null);
+                return;
+            }
+
+            if (priority.reason === 'factory_camera' ||
+                priority.reason === 'parking_active' ||
+                priority.reason === 'reverse_active') {
+                let cameraSnap = camera.snapshot ? camera.snapshot() : null;
+                if (cameraSnap && cameraSnap.state === 'ACTIVE') {
+                    try {
+                        await camera.standby(indicatorOutput.lastPerspective || 3);
+                        cameraSnap = camera.snapshot ? camera.snapshot() : null;
+                    } catch (err) {
+                        await failCamera(err, at, { hide: false });
+                        return;
+                    }
+                }
+                try {
+                    await camera.release();
+                    cameraFailure = null;
+                } catch (err) {
+                    await failCamera(err, at, { hide: false });
+                    return;
+                }
+                setState('YIELD', priority.reason, null, null);
+                return;
+            }
+
             const releaseErr = await attemptRelease();
             if (releaseErr) {
                 await failCamera(releaseErr, at, { hide: false });
                 return;
             }
             cameraFailure = null;
-            if (priority.reason === 'turnview_conflict') {
-                setState('FAULT', 'turnview_conflict', 'turnview_conflict', null);
-            } else {
-                setState('YIELD', priority.reason, null, null);
-            }
+            setState('YIELD', priority.reason, null, null);
             return;
         }
 
@@ -277,7 +309,9 @@ function createController(options) {
         try {
             await camera.activate(wanted);
         } catch (err) {
-            await failCamera(err, at, { release: true });
+            const cameraSnap = camera.snapshot ? camera.snapshot() : null;
+            const reclaimed = !!(cameraSnap && cameraSnap.state === 'PREWARM');
+            await failCamera(err, at, { release: !reclaimed });
             return;
         }
 

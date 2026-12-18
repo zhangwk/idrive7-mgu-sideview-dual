@@ -166,6 +166,47 @@ module.exports = async function run() {
     assert.strictEqual(lastConfigure[1].mgu.enabled, false);
     assert.strictEqual(lastConfigure[1].cluster.enabled, false);
 
+    const factoryYieldCases = [
+        { context: { parkingActive: true }, reason: 'parking_active' },
+        { context: { reverseActive: true }, reason: 'reverse_active' },
+        {
+            context: {
+                cameraState: {
+                    application: 'TOPREARVIEW',
+                    mode: 'MODE_MOSAIK',
+                    perspective: 1
+                }
+            },
+            reason: 'factory_camera'
+        }
+    ];
+    for (let i = 0; i < factoryYieldCases.length; i += 1) {
+        const yieldCamera = createFakeCamera();
+        const yieldDisplay = createFakeDisplay();
+        const yieldHarness = makeController(
+            yieldCamera,
+            yieldDisplay,
+            1000,
+            { prewarmAttach: true, holdMs: 60000 }
+        );
+        snap = await yieldHarness.controller.updateIndicators(
+            { controlIndicateDirection: 1 },
+            null,
+            1000
+        );
+        assert.strictEqual(snap.state, 'ACTIVE');
+        snap = await yieldHarness.controller.setContext(factoryYieldCases[i].context);
+        assert.strictEqual(snap.state, 'YIELD');
+        assert.strictEqual(snap.reason, factoryYieldCases[i].reason);
+        const activateIndex = yieldCamera.calls.map(function (x) { return x[0]; }).indexOf('activate');
+        assert.ok(activateIndex >= 0);
+        assert.deepStrictEqual(yieldCamera.calls.slice(activateIndex + 1), [
+            ['standby', 3],
+            ['release', 'PREWARM']
+        ]);
+        assert.strictEqual(yieldHarness.controller.snapshot().camera.state, 'DETACHED');
+    }
+
     const camera2 = createFakeCamera({ failPrewarm: 1 });
     const display2 = createFakeDisplay();
     const harness2 = makeController(camera2, display2, 1000, { holdMs: 60000 });

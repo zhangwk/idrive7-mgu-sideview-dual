@@ -48,13 +48,13 @@ module.exports = async function run() {
     const spawns = [];
     let nextPid = 100;
     const supervisor = supervisorModule.createBridgeSupervisor({
-        bridgeScript: '/opt/sideview-dual/bridge/main.js',
+        bridgeScript: '/var/opt/sideview-dual-tool/current/bridge/main.js',
         paths: {
-            controlSocket: '/run/sideview-dual/control.sock',
-            receiverSocket: '/run/sideview-dual/ctl.sock',
+            controlSocket: '/tmp/sideview-dual-test-data/control.sock',
+            receiverSocket: '/dev/shm/sideview-dual/ctl.sock',
             ringPath: '/dev/shm/mgu-video-sideview-dual',
             clusterSocket: '/dev/shm/cluster-render/render.sock',
-            dataDir: '/var/opt/sideview-dual/data',
+            dataDir: '/tmp/sideview-dual-test-data',
             pollMs: 75,
             mguSocket: '/run/mgu-render/render.sock'
         },
@@ -74,15 +74,15 @@ module.exports = async function run() {
     supervisor.start();
     assert.strictEqual(spawns.length, 1);
     assert.strictEqual(spawns[0].command, process.execPath);
-    assert.deepStrictEqual(spawns[0].args, ['/opt/sideview-dual/bridge/main.js']);
+    assert.deepStrictEqual(spawns[0].args, ['/var/opt/sideview-dual-tool/current/bridge/main.js']);
     assert.strictEqual(spawns[0].options.stdio, 'ignore');
     const env = spawns[0].options.env;
     assert.strictEqual(env.EXISTING, 'keep');
-    assert.strictEqual(env.SIDEDUAL_CONTROL_SOCKET, '/run/sideview-dual/control.sock');
-    assert.strictEqual(env.SIDEDUAL_RECEIVER_SOCKET, '/run/sideview-dual/ctl.sock');
+    assert.strictEqual(env.SIDEDUAL_CONTROL_SOCKET, '/tmp/sideview-dual-test-data/control.sock');
+    assert.strictEqual(env.SIDEDUAL_RECEIVER_SOCKET, '/dev/shm/sideview-dual/ctl.sock');
     assert.strictEqual(env.SIDEDUAL_RING_PATH, '/dev/shm/mgu-video-sideview-dual');
     assert.strictEqual(env.SIDEDUAL_CLUSTER_SOCKET, '/dev/shm/cluster-render/render.sock');
-    assert.strictEqual(env.SIDEDUAL_DATA_DIR, '/var/opt/sideview-dual/data');
+    assert.strictEqual(env.SIDEDUAL_DATA_DIR, '/tmp/sideview-dual-test-data');
     assert.strictEqual(env.SIDEDUAL_POLL_MS, '75');
     assert.strictEqual(env.MGU_RENDER_SOCKET, '/run/mgu-render/render.sock');
 

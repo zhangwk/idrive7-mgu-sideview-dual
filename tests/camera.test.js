@@ -43,7 +43,7 @@ function fakeAdapter() {
 
 module.exports = async function run() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sideview-cookie-'));
-    const store = createCookieStore({ dataDir: dir });
+    const store = createCookieStore({ dataDir: dir, mirrorFile: null });
     store.save(42);
     assert.strictEqual(store.load(), 42);
     assert.throws(function () { store.save(-1); }, function (e) { return e.code === 'invalid_cookie'; });
@@ -51,6 +51,26 @@ module.exports = async function run() {
     fs.writeFileSync(store.file, '{bad', 'utf8');
     assert.strictEqual(store.load(), null);
     assert.deepStrictEqual(fs.readdirSync(dir).filter(function (n) { return n.indexOf('.tmp-') >= 0; }), []);
+
+    const mirrorDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sideview-cookie-mirror-'));
+    const mirrorFile = path.join(mirrorDir, 'cookies.mirror.json');
+    const mirrored = createCookieStore({ dataDir: mirrorDir, mirrorFile: mirrorFile });
+    mirrored.save(42);
+    assert.strictEqual(mirrored.load(), 42);
+    fs.writeFileSync(mirrored.file, '{bad', 'utf8');
+    assert.strictEqual(mirrored.load(), 42);
+    assert.deepStrictEqual(mirrored.list(), [42]);
+    mirrored.clear();
+
+    for (let i = 1; i <= 40; i += 1) store.save(i);
+    assert.strictEqual(store.list().length, 32);
+    assert.strictEqual(store.list()[0], 9);
+    assert.strictEqual(store.load(), 40);
+    store.save(10);
+    assert.strictEqual(store.list().length, 32);
+    assert.strictEqual(store.list().filter(function (x) { return x === 10; }).length, 1);
+    assert.strictEqual(store.load(), 10);
+    store.clear();
 
     const adapter = fakeAdapter();
     let now = 1000;
@@ -140,7 +160,13 @@ module.exports = async function run() {
     await session4.prewarm();
     await expectReject(session4.activate(4), 'camera_timeout');
     assert.strictEqual(session4.snapshot().state, 'DETACHED');
-    assert.strictEqual(timeoutAdapter.calls[2][0], 'detach');
+    assert.deepStrictEqual(timeoutAdapter.calls.map(function (c) { return c[0]; }),
+        ['attach', 'changeState', 'changeState', 'detach']);
+    assert.strictEqual(timeoutAdapter.calls[2][1], 7);
+    assert.deepStrictEqual(timeoutAdapter.calls[2][2], {
+        application: 'DR_STANDBY', mode: 'MODE_MOSAIK', perspective: 3
+    });
+    assert.strictEqual(timeoutAdapter.calls[3][1], 7);
 
     const blockedAdapter = fakeAdapter();
     blockedAdapter.changeState = function () {
@@ -156,6 +182,110 @@ module.exports = async function run() {
     const attachCount = blockedAdapter.attachCalls;
     await expectReject(session5.prewarm(), 'camera_uncertain');
     assert.strictEqual(blockedAdapter.attachCalls, attachCount);
+
+    const recoveryStoreDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sideview-cookie-recovery-'));
+    const recoveryStore = createCookieStore({ dataDir: recoveryStoreDir, mirrorFile: null });
+    recoveryStore.save(11);
+    recoveryStore.save(22);
+    const recoveryAdapter = fakeAdapter();
+    const recoverySession = createCameraSession({
+        adapter: recoveryAdapter,
+        cookieStore: recoveryStore,
+        warmupMs: 0,
+        now: function () { return 5000; }
+    });
+    await recoverySession.recoverStale();
+    assert.deepStrictEqual(recoveryAdapter.calls, [
+        ['changeState', 11, { application: 'DR_STANDBY', mode: 'MODE_MOSAIK', perspective: 3 }],
+        ['detach', 11],
+        ['changeState', 22, { application: 'DR_STANDBY', mode: 'MODE_MOSAIK', perspective: 3 }],
+        ['detach', 22]
+    ]);
+    assert.deepStrictEqual(recoveryStore.list(), []);
+    recoveryStore.clear();
+
+    store.clear();
+    const confirmAdapter = fakeAdapter();
+    let confirmChanges = 0;
+    let confirmedState = null;
+    confirmAdapter.changeState = function (cookie, desired) {
+        confirmAdapter.calls.push(['changeState', cookie, desired]);
+        confirmChanges += 1;
+        if (confirmChanges >= 2) {
+            confirmedState = desired;
+        }
+        return Promise.resolve();
+    };
+    const confirmSession = createCameraSession({
+        adapter: confirmAdapter,
+        cookieStore: store,
+        warmupMs: 0,
+        confirmMs: 5,
+        mismatchMs: 0,
+        pollMs: 1,
+        askTries: 2,
+        now: function () { return 6000; },
+        getState: function () { return confirmedState; },
+        getProxyState: function () { return 'READY'; }
+    });
+    await confirmSession.prewarm();
+    await confirmSession.activate(4);
+    assert.strictEqual(confirmSession.snapshot().state, 'ACTIVE');
+    assert.strictEqual(confirmChanges, 2);
+    assert.strictEqual(confirmAdapter.calls.filter(function (c) {
+        return c[0] === 'changeState' && c[2].application === 'DR_ACTIVE';
+    }).length, 2);
+    await confirmSession.yield();
+
+    store.clear();
+    const reclaimAdapter = fakeAdapter();
+    let reclaimCookie = 7;
+    reclaimAdapter.attach = function () {
+        reclaimAdapter.calls.push(['attach']);
+        reclaimAdapter.attachCalls += 1;
+        reclaimCookie += 1;
+        return Promise.resolve(reclaimCookie);
+    };
+    const reclaimSession = createCameraSession({
+        adapter: reclaimAdapter,
+        cookieStore: store,
+        warmupMs: 0,
+        confirmMs: 0,
+        mismatchMs: 0,
+        askTries: 1,
+        reclaimMs: 10000,
+        now: function () { return 7000; },
+        getState: function () { return null; },
+        getProxyState: function () { return 'READY'; }
+    });
+    await reclaimSession.prewarm();
+    await expectReject(reclaimSession.activate(3), 'camera_confirm_failed');
+    assert.strictEqual(reclaimSession.snapshot().state, 'PREWARM');
+    assert.strictEqual(reclaimAdapter.attachCalls, 2);
+    await expectReject(reclaimSession.activate(3), 'camera_confirm_failed');
+    assert.strictEqual(reclaimSession.snapshot().state, 'UNCERTAIN');
+    assert.strictEqual(reclaimAdapter.attachCalls, 2);
+    await expectReject(reclaimSession.activate(3), 'camera_uncertain');
+
+    store.clear();
+    const notReadyAdapter = fakeAdapter();
+    const notReadySession = createCameraSession({
+        adapter: notReadyAdapter,
+        cookieStore: store,
+        warmupMs: 0,
+        confirmMs: 0,
+        mismatchMs: 0,
+        askTries: 1,
+        reclaimMs: 0,
+        now: function () { return 8000; },
+        getState: function () {
+            return { application: 'DR_ACTIVE', mode: 'MODE_MOSAIK', perspective: 3 };
+        },
+        getProxyState: function () { return { currentState: { name: 'NOT_READY' } }; }
+    });
+    await notReadySession.prewarm();
+    await expectReject(notReadySession.activate(3), 'camera_confirm_failed');
+    assert.strictEqual(notReadySession.snapshot().state, 'PREWARM');
 
     const proxy = {
         clientAttach: function (arg) {

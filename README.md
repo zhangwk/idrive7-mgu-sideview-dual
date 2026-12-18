@@ -29,7 +29,7 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 - **OAP / Node.js**
   - 目标主机 Node.js `>=8.7.0`，用于 OAP 应用和 bridge helper。
   - `oap-sdk` 和 `oap-sdk/src/someip/someipBuilders` 由目标 OAP 运行时提供，不打包进本仓库产物。
-  - 应用依赖 OAP 的 HMI、生命周期、资源包服务，`ICAM2Proxy` instance `1`，以及 `de.bmw.body.Light` instance `1`。
+  - 应用依赖 OAP 的 HMI、生命周期、资源包服务，`ICAM2Proxy` instance `1`（包括 `cameraProxyState`、`streamInfo` 属性订阅），以及 `de.bmw.body.Light` instance `1`。
 
 - **必须保留的公共服务**
   - `mgu-render`：车机屏显示服务；本应用和原厂显示共用，不能卸载。
@@ -53,7 +53,7 @@ Side View Dual 是面向 iDrive 7 MGU（原厂 360° 全景影像）的双屏侧
 - **Turn View / turnview / turn-view**：明确冲突。部署前必须停用或卸载其前台应用和后台摄像头/转向联动逻辑；检测到相关进程时报 `turnview_conflict` 并拒绝 camera attach。
 - **其他占用 AVB 流或 `ICAM2Proxy` instance `1` 的组件**：例如同源的 `bimmerhub-cam34`、`waze-on-cluster` receiver 或其他摄像头应用；不得与本项目同时订阅同一路 AVB 流或占用同一摄像头会话。
 - **占满 `cluster-render` video buffer 的应用**：例如 Waze/HUD 同时占用两个仪表视频层时，本应用无法上仪表屏，只上报 `cluster_no_slot`。
-- **旧版 sideview-dual 残留**：同一套 systemd 单元、`/run/sideview-dual/` socket 和 `/dev/shm/mgu-video-sideview-dual` 只允许一个实例；升级前必须停止旧进程并清理残留 shm。
+- **旧版 sideview-dual 残留**：同一套 systemd 单元、`/dev/shm/sideview-dual/ctl.sock`、`<dataDir>/control.sock` 和 `/dev/shm/mgu-video-sideview-dual` 只允许一个实例；升级前必须停止旧进程并清理残留 shm。
 - `mgu-render` 和 `cluster-render` 本身不是冲突项，而是必须保留的显示服务；不要卸载它们。
 
 ## 发布到 mgu-store
@@ -79,8 +79,8 @@ mgu-store 需要读取当前 Release：
 - Release tag：`catalog`
 - Release name：`catalog`
 - 资产：`catalog.json`
-- 资产：`sideview-dual-tool@0.1.3.tgz`
-- 资产：`sideview_dual@0.1.3.tgz`
+- 资产：`sideview-dual-tool@0.1.4.tgz`
+- 资产：`sideview_dual@0.1.4.tgz`
 - 资产：`sideview-dual-tool.png`（receiver 工具图标，PNG，最大 128 KiB）
 
 打包脚本会把应用图标复制为 `sideview-dual-tool.png`，并在 `catalog.json` 的工具组件中写入 `icon` 和 `iconSha256`；上传脚本会校验本地资产并按工具包、应用包、工具图标、`catalog.json` 的顺序上传。
@@ -112,7 +112,8 @@ ps -ef | grep -i '[t]urn[-_ ]*view'
 该命令应没有输出；如果有输出，先停止对应服务或应用。
 
 - 不要卸载 `mgu-render` 或 `cluster-render`；它们是与原厂显示共用的公共服务。
-- 原厂 360° 全景影像、泊车辅助和倒车始终优先。原厂功能占用时，本应用会隐藏并释放资源；退出原厂功能后，如果转向灯仍有效，会自动恢复。
+- 原厂 360° 全景影像、泊车辅助和倒车始终优先。检测到原厂占用时，如果摄像头会话处于 `ACTIVE`，本应用会先切回 `DR_STANDBY`，随后始终释放摄像头会话并隐藏两块屏，不受 `prewarmAttach` 配置影响；退出原厂功能后，如果转向灯仍有效，会自动恢复。
+- `turnview_conflict` 同样会隐藏画面、释放摄像头会话并进入 `FAULT`，不会继续占用摄像头。
 
 ### 2. 打开应用和设置
 
@@ -121,11 +122,14 @@ ps -ef | grep -i '[t]urn[-_ ]*view'
 - **车机屏：开 / 车机屏：关**
 - **仪表屏：开 / 仪表屏：关**
 
-默认两块屏都开启。修改后保存即可生效，休眠唤醒后配置仍会保留。配置保存在目标机的：
+默认两块屏都开启。修改后保存即可生效，休眠唤醒后配置仍会保留。应用数据目录 `<dataDir>` 按以下顺序解析：
 
-```text
-/var/opt/sideview-dual/data/
-```
+1. 环境变量 `SIDEDUAL_DATA_DIR`
+2. OAP 工作目录中的 `oap_<uid>` 或 `oap_<uid>/data`
+3. 可写的 `app/package/data`
+4. `~/.sideview-dual`
+
+设置文件为 `<dataDir>/settings.json`，camera cookie 也保存在 `<dataDir>` 中；bridge 控制 socket 为 `<dataDir>/control.sock`。应用启动 bridge helper 时会通过 `SIDEDUAL_DATA_DIR` 传入同一数据目录；手工启动 bridge 时，bridge 按 `SIDEDUAL_DATA_DIR` → OAP 工作目录 → `~/.sideview-dual` 的顺序解析。
 
 当前版本不提供手动选择左视或右视；左右由转向灯状态自动决定。也不支持把某一个方向单独指定到某一块屏；只支持每块屏独立开关。
 
@@ -174,10 +178,12 @@ x = 640, y = 432, w = 640, h = 240, radius = 16
 安装后应看到这些运行资源：
 
 ```text
-/run/sideview-dual/control.sock
-/run/sideview-dual/ctl.sock
+<dataDir>/control.sock
+/dev/shm/sideview-dual/ctl.sock
 /dev/shm/mgu-video-sideview-dual
 ```
+
+其中 `/dev/shm/sideview-dual/ctl.sock` 由 `sideview-dual-receiver.socket` 创建；工具安装目录为 `/var/opt/sideview-dual-tool/current/`，bridge 入口为 `/var/opt/sideview-dual-tool/current/bridge/main.js`。
 
 对应 systemd 单元：
 

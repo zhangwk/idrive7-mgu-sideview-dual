@@ -80,7 +80,9 @@
     "de.bmw.infotainment.video.cameraproxy.ICAM2Proxy": {
       "instances": "1",
       "attributes": {
-        "currentState": "rs"
+        "cameraProxyState": "rs",
+        "currentState": "rs",
+        "streamInfo": "rs"
       },
       "methods": [
         "clientAttach",

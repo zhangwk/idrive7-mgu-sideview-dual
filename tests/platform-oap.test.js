@@ -94,6 +94,20 @@ function createProxy(state, kind, options) {
             subscribeResult: opts.cameraSubscribeResult,
             value: cameraStateValue
         });
+        proxy.cameraProxyState = createField(state, 'cameraProxyState', {
+            subscribeResult: opts.cameraSubscribeResult,
+            value: typeof opts.cameraProxyStateValue !== 'undefined' ?
+                opts.cameraProxyStateValue : 'READY'
+        });
+        proxy.streamInfo = createField(state, 'streamInfo', {
+            subscribeResult: opts.cameraSubscribeResult,
+            value: typeof opts.streamInfoValue !== 'undefined' ?
+                opts.streamInfoValue : {
+                    imageWidth: 1920,
+                    imageHeight: 720,
+                    framesPerSecond: 30
+                }
+        });
     } else {
         proxy.StatusFunctionsIndicators = createField(state, 'StatusFunctionsIndicators', {
             subscribeResult: opts.lightSubscribeResult,
@@ -199,7 +213,69 @@ module.exports = async function run() {
     assert.strictEqual(fixture.camera.calls.init, 0, 'typed builder already initializes proxies');
     assert.strictEqual(fixture.light.calls.init, 0, 'typed builder already initializes proxies');
     assert.strictEqual(fixture.camera.currentState.calls.subscribe, 1);
+    assert.strictEqual(fixture.camera.cameraProxyState.calls.subscribe, 1);
+    assert.strictEqual(fixture.camera.streamInfo.calls.subscribe, 1);
     assert.deepStrictEqual(fixture.camera.currentState.calls.getValue, [3000]);
+    assert.deepStrictEqual(fixture.camera.cameraProxyState.calls.getValue, [3000]);
+    assert.deepStrictEqual(fixture.camera.streamInfo.calls.getValue, [3000]);
+    await flush();
+    assert.deepStrictEqual(platform.getCameraState(), {
+        application: 'DR_STANDBY',
+        mode: 'MODE_MOSAIK',
+        perspective: 7
+    });
+    assert.strictEqual(platform.getCameraProxyState(), 'READY');
+    assert.deepStrictEqual(platform.getStreamInfo(), {
+        imageWidth: 1920,
+        imageHeight: 720,
+        framesPerSecond: 30
+    });
+    assert.deepStrictEqual(platform.snapshot(), {
+        ready: true,
+        camera: true,
+        light: true,
+        cameraState: {
+            application: 'DR_STANDBY',
+            mode: 'MODE_MOSAIK',
+            perspective: 7
+        },
+        cameraProxyState: 'READY',
+        streamInfo: {
+            imageWidth: 1920,
+            imageHeight: 720,
+            framesPerSecond: 30
+        },
+        lastError: null
+    });
+
+    fixture.state.listeners.currentState(51);
+    assert.strictEqual(platform.getCameraState(), 51);
+    fixture.state.listeners.currentState({
+        currentState: {
+            application: { v: 51 },
+            mode: { name: 50 },
+            perspective: { value: 4 }
+        }
+    });
+    assert.deepStrictEqual(platform.getCameraState(), {
+        application: 51,
+        mode: 50,
+        perspective: 4
+    });
+    fixture.state.listeners.cameraProxyState({ currentState: { name: 'READY' } });
+    assert.strictEqual(platform.getCameraProxyState(), 'READY');
+    fixture.state.listeners.streamInfo({
+        currentState: [{
+            imageWidth: 1280,
+            imageHeight: 720,
+            framesPerSecond: 30
+        }]
+    });
+    assert.deepStrictEqual(platform.getStreamInfo(), {
+        imageWidth: 1280,
+        imageHeight: 720,
+        framesPerSecond: 30
+    });
 
     const cookie = await platform.cameraProxy.clientAttach({ type: 'CLIENT_INDIRECT' });
     assert.strictEqual(cookie, 7);
@@ -228,6 +304,8 @@ module.exports = async function run() {
     off();
     await platform.shutdown();
     assert.strictEqual(fixture.camera.currentState.calls.unsubscribe.length, 1);
+    assert.strictEqual(fixture.camera.cameraProxyState.calls.unsubscribe.length, 1);
+    assert.strictEqual(fixture.camera.streamInfo.calls.unsubscribe.length, 1);
     assert.strictEqual(fixture.light.StatusFunctionsIndicators.calls.unsubscribe.length, 1);
     assert.strictEqual(fixture.camera.calls.shutdown, 1);
     assert.strictEqual(fixture.light.calls.shutdown, 1);
@@ -258,9 +336,25 @@ module.exports = async function run() {
     await flush();
     await asyncId.platform.shutdown();
     assert.deepStrictEqual(asyncId.camera.currentState.calls.unsubscribe, [91]);
+    assert.deepStrictEqual(asyncId.camera.cameraProxyState.calls.unsubscribe, [91]);
+    assert.deepStrictEqual(asyncId.camera.streamInfo.calls.unsubscribe, [91]);
     assert.deepStrictEqual(asyncId.light.StatusFunctionsIndicators2.calls.unsubscribe, [92]);
 
     const nestedCameraStates = [
+        {
+            value: 51,
+            expected: 51
+        },
+        {
+            value: {
+                currentState: {
+                    application: { v: 51 },
+                    mode: { name: 50 },
+                    perspective: { value: 4 }
+                }
+            },
+            expected: { application: 51, mode: 50, perspective: 4 }
+        },
         {
             value: {
                 currentState: [{

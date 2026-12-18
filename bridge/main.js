@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('fs');
+const path = require('path');
 const { DEFAULT_CONFIG } = require('./config');
-const { createConfigStore } = require('./config-store');
+const { createConfigStore, DEFAULT_DATA_DIR, resolveDataDir } = require('./config-store');
 const { createMguClient } = require('./mgu-client');
 const { createClusterClient } = require('./cluster-client');
 const { createReceiverClient } = require('./receiver-client');
@@ -9,22 +10,28 @@ const { createRingReader } = require('./ring-reader');
 const { createDisplayCoordinator } = require('./display-coordinator');
 const { createControlServer } = require('./control-server');
 
-const DEFAULT_CONTROL_SOCKET = '/run/sideview-dual/control.sock';
-const DEFAULT_RECEIVER_SOCKET = '/run/sideview-dual/ctl.sock';
+const DEFAULT_RECEIVER_SOCKET = '/dev/shm/sideview-dual/ctl.sock';
 const DEFAULT_RING_PATH = '/dev/shm/mgu-video-sideview-dual';
 const DEFAULT_CLUSTER_SOCKET = '/dev/shm/cluster-render/render.sock';
-const DEFAULT_DATA_DIR = '/var/opt/sideview-dual/data';
+const DEFAULT_CONTROL_SOCKET = path.join(DEFAULT_DATA_DIR, 'control.sock');
 const DEFAULT_POLL_MS = 100;
+function resolvePollMs(value) {
+    if (value === undefined || value === null || value === '') return DEFAULT_POLL_MS;
+    const parsed = Number(value);
+    if (!isFinite(parsed) || parsed <= 0) return DEFAULT_POLL_MS;
+    return Math.floor(parsed);
+}
 
 function resolvePaths(env) {
     const source = env || process.env;
+    const dataDir = resolveDataDir(source);
     return {
-        controlSocket: source.SIDEDUAL_CONTROL_SOCKET || DEFAULT_CONTROL_SOCKET,
+        controlSocket: source.SIDEDUAL_CONTROL_SOCKET || path.join(dataDir, 'control.sock'),
         receiverSocket: source.SIDEDUAL_RECEIVER_SOCKET || DEFAULT_RECEIVER_SOCKET,
         ringPath: source.SIDEDUAL_RING_PATH || DEFAULT_RING_PATH,
         clusterSocket: source.SIDEDUAL_CLUSTER_SOCKET || DEFAULT_CLUSTER_SOCKET,
-        dataDir: source.SIDEDUAL_DATA_DIR || DEFAULT_DATA_DIR,
-        pollMs: Number(source.SIDEDUAL_POLL_MS) || DEFAULT_POLL_MS,
+        dataDir: dataDir,
+        pollMs: resolvePollMs(source.SIDEDUAL_POLL_MS),
         mguSocket: source.MGU_RENDER_SOCKET || null
     };
 }
@@ -101,11 +108,11 @@ function createBridge(options) {
                 }
                 await control.close();
                 coordinator.stop();
-                if (options.unlinkRing !== false) {
+                if (options.unlinkRing === true) {
                     try {
                         fs.unlinkSync(paths.ringPath);
                     } catch (err) {
-                        /* receiver owns shm; bridge only removes it when permitted */
+                        /* receiver owns shm; bridge removes it only when explicitly allowed */
                     }
                 }
                 started = false;
@@ -160,6 +167,8 @@ module.exports = {
     DEFAULT_RECEIVER_SOCKET: DEFAULT_RECEIVER_SOCKET,
     DEFAULT_RING_PATH: DEFAULT_RING_PATH,
     DEFAULT_CLUSTER_SOCKET: DEFAULT_CLUSTER_SOCKET,
+    DEFAULT_DATA_DIR: DEFAULT_DATA_DIR,
+    resolveDataDir: resolveDataDir,
     resolvePaths: resolvePaths,
     createBridge: createBridge
 };

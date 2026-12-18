@@ -173,7 +173,17 @@ function createHarness(options) {
         configStore: configStore,
         platform: platform,
         camera: {
-            snapshot: function () { return { state: 'ACTIVE' }; }
+            snapshot: function () { return { state: 'ACTIVE' }; },
+            recoverStale: function () {
+                order.push('camera.recoverStale');
+                if (opts.recoverStaleError) return Promise.reject(opts.recoverStaleError);
+                return Promise.resolve();
+            },
+            cleanupStale: function () {
+                order.push('camera.cleanupStale');
+                if (opts.cleanupStaleError) return Promise.reject(opts.cleanupStaleError);
+                return Promise.resolve();
+            }
         },
         indicatorAdapter: indicatorAdapter,
         controlClient: control,
@@ -227,6 +237,7 @@ module.exports = async function run() {
     assert.deepStrictEqual(startHarness.order, [
         'findConflicts',
         'platform.init',
+        'camera.recoverStale',
         'bridge.start',
         'control.start',
         'indicator.start',
@@ -340,6 +351,7 @@ module.exports = async function run() {
     assert.deepStrictEqual(stopHarness.order, [
         'indicator.stop',
         'controller.stop',
+        'camera.cleanupStale',
         'bridge.stop',
         'control.close',
         'platform.shutdown',
@@ -349,6 +361,38 @@ module.exports = async function run() {
     assert.strictEqual(stopHarness.scheduler.active().length, 0);
     assert.strictEqual(stopped.started, false);
     assert.strictEqual(stopped.stopped, true);
+
+    const recoveryFailureHarness = createHarness({
+        recoverStaleError: new Error('stale recovery failed')
+    });
+    const recovered = await recoveryFailureHarness.runtime.start();
+    assert.strictEqual(recovered, recoveryFailureHarness.runtime);
+    assert.strictEqual(recoveryFailureHarness.runtime.snapshot().started, true);
+    assert.strictEqual(recoveryFailureHarness.runtime.snapshot().lastError, 'stale recovery failed');
+    assert.ok(recoveryFailureHarness.order.indexOf('camera.recoverStale') >= 0);
+    assert.ok(recoveryFailureHarness.order.indexOf('bridge.start') >
+        recoveryFailureHarness.order.indexOf('camera.recoverStale'));
+    assert.strictEqual(recoveryFailureHarness.scheduler.active().length, 1);
+    await recoveryFailureHarness.runtime.stop();
+
+    const cleanupFailureHarness = createHarness({
+        cleanupStaleError: new Error('stale cleanup failed')
+    });
+    await cleanupFailureHarness.runtime.start();
+    cleanupFailureHarness.order.length = 0;
+    const cleanupStopped = await cleanupFailureHarness.runtime.stop();
+    assert.deepStrictEqual(cleanupFailureHarness.order, [
+        'indicator.stop',
+        'controller.stop',
+        'camera.cleanupStale',
+        'bridge.stop',
+        'control.close',
+        'platform.shutdown',
+        'clearInterval',
+        'ui.unbind'
+    ]);
+    assert.strictEqual(cleanupStopped.stopped, true);
+    assert.strictEqual(cleanupFailureHarness.runtime.snapshot().lastError, 'stale cleanup failed');
 
     const configHarness = createHarness();
     const savedConfig = await configHarness.runtime.saveConfig({
