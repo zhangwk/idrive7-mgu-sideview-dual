@@ -82,6 +82,8 @@ module.exports = async function run() {
     }, { visible: true, frame: { ok: true } });
     assert.strictEqual(rendered.statusKey, 'left');
     assert.strictEqual(writeFor(renderHarness.texts, 'MAIN_STATUS')[0].value, 'Left side view');
+    assert.strictEqual(writeFor(renderHarness.texts, 'MAIN_STATUS')[0].cell, 'Text',
+        'texts are written through the row Text cell');
     assert.strictEqual(writeFor(renderHarness.texts, 'BTN_MGU')[0].value, 'MGU: on');
     assert.strictEqual(writeFor(renderHarness.texts, 'BTN_CLUSTER')[0].value, 'Cluster: on');
 

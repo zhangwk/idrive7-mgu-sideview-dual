@@ -57,7 +57,8 @@ function logWarning(logger, message, err) {
 }
 
 function hasTypedBuilder(value) {
-    return !!(value && typeof value.buildAndInitTypedProxy === 'function');
+    return !!(value && (typeof value.buildTypedProxy === 'function' ||
+        typeof value.buildAndInitTypedProxy === 'function'));
 }
 
 function resolveSomeipBuilders(options) {
@@ -96,11 +97,45 @@ function createNativeTick(options) {
     };
 }
 
+/* The oap-sdk on the unit offers buildTypedProxy(interface, instance), whose
+ * proxy is finished with init() and waitUntilAvailable(). Older shapes and
+ * the mocks use buildAndInitTypedProxy(interface, instance, timeout). */
+function buildTypedProxyWith(builders, iface, instance) {
+    if (typeof builders.buildTypedProxy === 'function') {
+        return Promise.resolve().then(function () {
+            return builders.buildTypedProxy(iface, String(instance));
+        }).then(function (proxy) {
+            if (!proxy) return proxy;
+            return Promise.resolve().then(function () {
+                return typeof proxy.init === 'function' ? proxy.init() : null;
+            }).then(function () {
+                if (typeof proxy.waitUntilAvailable !== 'function') return null;
+                return new Promise(function (resolve) {
+                    let settled = false;
+                    const finish = function () {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(null);
+                    };
+                    const timer = setTimeout(finish, 5000);
+                    Promise.resolve().then(function () {
+                        return proxy.waitUntilAvailable();
+                    }).then(finish, finish);
+                });
+            }).then(function () {
+                return proxy;
+            });
+        });
+    }
+    return Promise.resolve().then(function () {
+        return builders.buildAndInitTypedProxy(iface, String(instance), 10000);
+    });
+}
+
 function createProxy(builders, iface, instance, nativeTick) {
     return nativeTick(function () {
-        return Promise.resolve().then(function () {
-            return builders.buildAndInitTypedProxy(iface, String(instance), 10000);
-        }).then(function (proxy) {
+        return buildTypedProxyWith(builders, iface, instance).then(function (proxy) {
             if (!proxy || (typeof proxy !== 'object' && typeof proxy !== 'function')) {
                 throw platformError('someip_proxy_invalid', 'SOME/IP typed proxy is invalid');
             }

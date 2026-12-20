@@ -44,7 +44,7 @@ ldd native/receiver/build/sideview-dual-receiver
 在 `CHANGELOG.md` 顶部增加当前版本小节，例如：
 
 ```markdown
-## [0.1.5] - 2026-12-18
+## [0.1.6] - 2026-12-18
 
 ### Added
 
@@ -64,8 +64,8 @@ python3 tools/upload-release.py --check
 
 输出到 `dist/`：
 
-- `sideview-dual-tool@0.1.5.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
-- `sideview_dual@0.1.5.tgz`：扁平 OAP 应用包，`package.json` 和 `npm-shrinkwrap.json` 位于 tgz 根目录，不包含 `node_modules/oap-sdk`。
+- `sideview-dual-tool@0.1.6.tgz`：工具包，包含 receiver、bridge helper、systemd units 和许可证。
+- `sideview_dual@0.1.6.tgz`：扁平 OAP 应用包，`package.json` 和 `npm-shrinkwrap.json` 位于 tgz 根目录，不包含 `node_modules/oap-sdk`。
 - `sideview-dual-tool.png`：receiver 工具图标，最大 128 KiB；打包脚本会校验 PNG 签名并写入 SHA256。
 - `catalog.json`：schema 2 目录，声明两个组件、版本、sha256、size、下载 URL，以及工具的 `icon` / `iconSha256`。
 
@@ -74,7 +74,7 @@ python3 tools/upload-release.py --check
 `--check` 会在不联网的情况下检查 `catalog.json`、版本一致性、资产大小、SHA-256、`CHANGELOG.md` 当前版本更新记录和下载 URL。`catalog.json` 中的下载地址必须指向版本 Release：
 
 ```text
-https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/v0.1.5/<asset>
+https://github.com/zhangwk/idrive7-mgu-sideview-dual/releases/download/v0.1.6/<asset>
 ```
 
 ## 4. 发布版本 Release 和 catalog 索引
@@ -91,7 +91,7 @@ unset GITHUB_TOKEN
 
 上传脚本按以下顺序执行并回读校验：
 
-1. 创建或更新独立版本 Release：tag 和名称均为 `v0.1.5`，更新说明来自 `CHANGELOG.md`，上传 `sideview-dual-tool@0.1.5.tgz`、`sideview_dual@0.1.5.tgz`、`sideview-dual-tool.png` 和 `catalog.json`。版本 Release 会设置为 latest。
+1. 创建或更新独立版本 Release：tag 和名称均为 `v0.1.6`，更新说明来自 `CHANGELOG.md`，上传 `sideview-dual-tool@0.1.6.tgz`、`sideview_dual@0.1.6.tgz`、`sideview-dual-tool.png` 和 `catalog.json`。版本 Release 会设置为 latest。
 2. 创建或更新 `catalog` Release：tag 和名称均为 `catalog`，只保留 `sideview-dual-tool.png` 和 `catalog.json`，并删除旧布局遗留的 tgz 资产。`catalog` Release 不设置为 latest。
 3. 回读两个 Release，校验 tag、名称、draft/prerelease 状态、资产列表、大小、SHA-256 和更新说明。
 
@@ -99,7 +99,7 @@ unset GITHUB_TOKEN
 
 手工操作时必须保持相同布局：
 
-- `v0.1.5` Release：上传两个 tgz、工具图标和 `catalog.json`，填写更新记录。
+- `v0.1.6` Release：上传两个 tgz、工具图标和 `catalog.json`，填写更新记录。
 - `catalog` Release：只上传工具图标和 `catalog.json`，不要保留 tgz 资产。
 
 ## 5. 在 mgu-store 添加来源
@@ -123,7 +123,7 @@ catalog 中 `sideview_dual` 应用声明：
 ```json
 {
   "requires": {
-    "sideview-dual-tool": "0.1.5"
+    "sideview-dual-tool": "0.1.6"
   }
 }
 ```

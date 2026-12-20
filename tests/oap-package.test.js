@@ -151,7 +151,8 @@ module.exports = async function run() {
     assert.strictEqual(entry.uuid, 'da939832-d6f2-42d4-82b2-1330f9dce687');
     assert.strictEqual(entry.textId, 'SID_SIDEDUAL_TITLE');
     assert.strictEqual(entry.icon, 'sideview_dual_icon.png');
-    assert.strictEqual(entry.availability, 'ENABLED');
+    assert.strictEqual(entry.availability, undefined,
+        'the app reports availability at runtime, as working OAP apps do');
     assert.strictEqual(application.application.variantGroups[0].resourcesPath,
         './variantGroups/Common/images');
     const icon = fs.readFileSync(path.join(PACKAGE,

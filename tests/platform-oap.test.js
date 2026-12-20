@@ -416,4 +416,39 @@ module.exports = async function run() {
     });
     const unavailableError = await expectRejection(unavailable.init());
     assert.strictEqual(unavailableError.code, 'someip_unavailable');
+
+    /* The oap-sdk on the unit offers buildTypedProxy(iface, instance); the
+     * proxy it returns is finished with init() and waitUntilAvailable(). */
+    const typedState = { listeners: {}, builds: [], waited: 0 };
+    const typedCamera = createProxy(typedState, 'camera', {});
+    typedCamera.waitUntilAvailable = function () {
+        typedState.waited += 1;
+        return Promise.resolve();
+    };
+    const typedLight = createProxy(typedState, 'light', {});
+    typedLight.waitUntilAvailable = function () {
+        typedState.waited += 1;
+        return Promise.resolve();
+    };
+    const typedPlatform = platformModule.createOapPlatform({
+        someipBuilders: {
+            buildTypedProxy: function (iface, instance) {
+                typedState.builds.push([iface, instance]);
+                if (iface === platformModule.ICAM_INTERFACE) return Promise.resolve(typedCamera);
+                if (iface === platformModule.LIGHT_INTERFACE) return Promise.resolve(typedLight);
+                return Promise.reject(new Error('unknown interface ' + iface));
+            }
+        },
+        logger: { info: function () {}, warn: function () {}, error: function () {} },
+        nativeTick: function (fn) { return Promise.resolve().then(fn); }
+    });
+    await typedPlatform.init();
+    assert.deepStrictEqual(typedState.builds, [
+        ['de.bmw.infotainment.video.cameraproxy.ICAM2Proxy', '1'],
+        ['de.bmw.body.Light', '1']
+    ]);
+    assert.strictEqual(typedCamera.calls.init, 1, 'buildTypedProxy proxies must be initialized');
+    assert.strictEqual(typedLight.calls.init, 1, 'buildTypedProxy proxies must be initialized');
+    assert.strictEqual(typedState.waited, 2, 'buildTypedProxy proxies wait until available');
+    await typedPlatform.shutdown();
 };

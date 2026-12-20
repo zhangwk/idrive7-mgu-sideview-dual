@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const pathsModule = require('./paths');
 const runtimeModule = require('./runtime');
 const uiModule = require('./ui');
 const hmiTextModule = require('./hmi-text');
@@ -19,10 +20,54 @@ const START_REASONS = [
 const WAIT_ATTEMPTS = 150;
 const WAIT_MS = 100;
 const HMI_TIMEOUT_MS = 4000;
+const MAIN_STATE_NAME = 'MAIN';
+const LOG_FILE_NAME = 'sideview-dual.log';
+const LOG_MAX_BYTES = 1024 * 1024;
+
+/* The head unit's own log for an OAP app is hard to read; everything the
+ * app does at start goes to <dataDir>/sideview-dual.log as well. */
+function resolveLogFile() {
+    try {
+        const dataDir = pathsModule.resolvePaths().dataDir;
+        try { fs.mkdirSync(dataDir, 0o700); } catch (err) { /* exists or not writable */ }
+        return path.join(dataDir, LOG_FILE_NAME);
+    } catch (err) {
+        return null;
+    }
+}
+
+const LOG_FILE = resolveLogFile();
+
+function writeLogFile(level, message, file) {
+    const target = file || LOG_FILE;
+    if (!target) return;
+    try {
+        try { fs.mkdirSync(path.dirname(target), 0o700); } catch (err) { /* exists or not writable */ }
+        try {
+            const stat = fs.statSync(target);
+            if (stat.size > LOG_MAX_BYTES) fs.renameSync(target, target + '.1');
+        } catch (err) { /* no log file yet */ }
+        fs.appendFileSync(target, new Date().toISOString() + ' ' + String(level).toUpperCase() + ' ' +
+            String(message).replace(/\s*\n\s*/g, ' ') + '\n');
+    } catch (err) { /* logging must never break startup */ }
+}
+
+writeLogFile('info', 'module load (node ' + process.version + ', cwd ' + process.cwd() + ')');
 
 let oapSdk = null;
-try { oapSdk = require('oap-sdk'); } catch (err) { oapSdk = null; }
-let oapSomeipBuilders = oapSdk && oapSdk.someipBuilders ? oapSdk.someipBuilders : null;
+try {
+    oapSdk = require('oap-sdk');
+} catch (err) {
+    oapSdk = null;
+    writeLogFile('error', 'oap-sdk is unavailable: ' + (err && err.message ? err.message : err));
+}
+let oapSomeipBuilders = null;
+try {
+    oapSomeipBuilders = oapSdk && oapSdk.someipBuilders ? oapSdk.someipBuilders : null;
+} catch (err) {
+    oapSomeipBuilders = null;
+    writeLogFile('warn', 'someipBuilders unavailable: ' + (err && err.message ? err.message : err));
+}
 
 function noopLogger() {
     return {
@@ -91,6 +136,8 @@ function createStartApp(options) {
     const createHmiText = opts.createHmiText || hmiTextModule.createHmiText;
     const hmiTimeoutMs = typeof opts.hmiTimeoutMs === 'number' && opts.hmiTimeoutMs > 0 ?
         opts.hmiTimeoutMs : HMI_TIMEOUT_MS;
+    const logFile = opts.paths && opts.paths.dataDir ?
+        path.join(opts.paths.dataDir, LOG_FILE_NAME) : LOG_FILE;
 
     if (typeof OnlineApp !== 'function') {
         return Promise.reject(new Error('OnlineApp is required'));
@@ -128,6 +175,7 @@ function createStartApp(options) {
     let sdkInitializedHandled = false;
     let foregroundRequested = false;
     let foregroundActive = false;
+    let sawForeground = false;
     let hmiVisible = false;
     let runtimeStarted = false;
     let runtimeStartPromise = null;
@@ -135,6 +183,7 @@ function createStartApp(options) {
     const stackBound = new WeakSet();
 
     function log(level, message) {
+        writeLogFile(level, 'sideview-dual: ' + message, logFile);
         try {
             if (logger && typeof logger[level] === 'function') {
                 logger[level]('sideview-dual: ' + message);
@@ -312,6 +361,7 @@ function createStartApp(options) {
         const sdkEntry = findSdkEntry(uuid);
         const metadata = entryMetadata(uuid, sdkEntry);
         let stateMapped = false;
+        log('info', 'mapping entry ' + (metadata.name || uuid));
 
         mapping[uuid] = Promise.resolve()
             .then(function () {
@@ -331,35 +381,20 @@ function createStartApp(options) {
             })
             .then(function (mappedOk) {
                 if (!mappedOk || shutdownRequested || rhmi !== targetRhmi) return false;
-                const entryPoint = sdkEntry && sdkEntry.entryPoint;
-                return Promise.resolve()
-                    .then(function () {
-                        if (!metadata.textId || !entryPoint || typeof entryPoint.setText !== 'function') return null;
-                        return withTimeout(Promise.resolve().then(function () {
-                            return entryPoint.setText(metadata.textId);
-                        }), hmiTimeoutMs, 'entryPoint.setText').catch(function (err) {
-                            log('warn', 'entry text failed for ' + uuid + ': ' + errorText(err));
-                        });
-                    })
-                    .then(function () {
-                        if (!metadata.icon || !entryPoint || typeof entryPoint.setIcon !== 'function') return null;
-                        return withTimeout(Promise.resolve().then(function () {
-                            return entryPoint.setIcon(metadata.icon);
-                        }), hmiTimeoutMs, 'entryPoint.setIcon').catch(function (err) {
-                            log('warn', 'entry icon failed for ' + uuid + ': ' + errorText(err));
-                        });
-                    })
-                    .then(function () {
-                        if (!sdkEntry || typeof sdkEntry.setAvailability !== 'function') return null;
-                        return withTimeout(Promise.resolve().then(function () {
-                            return sdkEntry.setAvailability('ENABLED');
-                        }), hmiTimeoutMs, 'entry.setAvailability').catch(function (err) {
-                            log('warn', 'entry enable failed for ' + uuid + ': ' + errorText(err));
-                        });
-                    })
-                    .then(function () {
-                        return true;
-                    });
+                /* The app manager owns the tile's name and icon: it inserts the
+                 * tile from application.json with its own bundles. Setting them
+                 * from this app's bundles would leave the tile without a name
+                 * once the app stops, so only availability is reported here. */
+                if (!sdkEntry || typeof sdkEntry.setAvailability !== 'function') return true;
+                return withTimeout(Promise.resolve().then(function () {
+                    return sdkEntry.setAvailability('ENABLED');
+                }), hmiTimeoutMs, 'entry.setAvailability').then(function () {
+                    log('info', 'entry ' + uuid + ' enabled');
+                    return true;
+                }, function (err) {
+                    log('warn', 'entry enable failed for ' + uuid + ': ' + errorText(err));
+                    return true;
+                });
             })
             .then(function (ok) {
                 if (ok && stateMapped && rhmi === targetRhmi) mapped[uuid] = true;
@@ -412,7 +447,18 @@ function createStartApp(options) {
                 }), hmiTimeoutMs, 'rhmi.openEntryState').then(function () {
                     log('info', 'opened entry ' + uuid);
                 }, function (err) {
-                    log('error', 'open entry failed for ' + uuid + ': ' + errorText(err));
+                    /* The HMI takes a tap's entry state only for about 10 s
+                     * after the tap; past that it refuses it. Open the state
+                     * itself, as the Store does, so the page still shows. */
+                    log('warn', 'open entry failed for ' + uuid + ': ' + errorText(err) + '; opening ' + MAIN_STATE_NAME);
+                    if (!rhmi || typeof rhmi.openState !== 'function') return null;
+                    return withTimeout(Promise.resolve().then(function () {
+                        return rhmi.openState(MAIN_STATE_NAME);
+                    }), hmiTimeoutMs, 'rhmi.openState').then(function () {
+                        log('info', 'opened state ' + MAIN_STATE_NAME);
+                    }, function (openErr) {
+                        log('error', 'open state failed for ' + MAIN_STATE_NAME + ': ' + errorText(openErr));
+                    });
                 });
             })
             .catch(function (err) {
@@ -490,9 +536,16 @@ function createStartApp(options) {
         stackBound.add(targetRhmi);
         targetRhmi.on('applicationStackChanged', function (stack) {
             if (shutdownRequested || rhmi !== targetRhmi) return;
-            const visible = !!(stack && typeof stack === 'object' &&
-                Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP'));
-            setHmiVisible(visible);
+            const keys = stack && typeof stack === 'object' ? Object.keys(stack) : [];
+            /* The empty stack the HMI reports while the app is still starting
+             * says nothing about visibility: ignore it, as BMW's own apps do. */
+            if (!keys.length) return;
+            if (Object.prototype.hasOwnProperty.call(stack, 'ROOT_APP')) {
+                sawForeground = true;
+                setHmiVisible(true);
+            } else if (sawForeground) {
+                setHmiVisible(false);
+            }
         });
     }
 
@@ -519,7 +572,7 @@ function createStartApp(options) {
 
         wiring = Promise.resolve().then(function () {
             if (shutdownRequested || rhmi !== nextRhmi) return null;
-            const nextMain = resolveComponent(nextRhmi, 'MAIN');
+            const nextMain = resolveComponent(nextRhmi, MAIN_STATE_NAME);
             if (!nextMain) {
                 log('warn', 'HMI MAIN component unavailable');
                 return null;
@@ -835,6 +888,8 @@ function createStartApp(options) {
         let foregroundHmi = false;
         lifecyclePromise = Promise.resolve().then(function () {
             if (shutdownRequested) return null;
+            log('info', 'start lifecycle: reason=' + getStartReason() +
+                ', hmi=' + (app && app.rhmiApplication ? 'ready' : 'pending'));
             if (!app || !app.rhmiApplication) {
                 log('info', 'no RhmiApplication for this start reason; initialized only');
                 return initializeOnce().then(function () {
@@ -917,7 +972,13 @@ function createStartApp(options) {
     }
 
     function handleAppStatusProxyReady() {
-        if (!shutdownRequested && initializedDone && foregroundActive) active();
+        if (shutdownRequested || foregroundActive) return;
+        if (!isForegroundStart()) return;
+        /* MainApp stops an app that has not reported ACTIVE soon after start:
+         * report it as soon as the app status channel is up, like BMW's apps. */
+        foregroundActive = true;
+        log('info', 'app status proxy ready; reporting active');
+        active();
     }
 
     function bindEvents() {
@@ -983,6 +1044,8 @@ function main() {
 
 if (oapSdk) {
     main().catch(function (err) {
+        writeLogFile('error', 'sideview-dual: fatal startup: ' +
+            (err && err.stack ? err.stack : err));
         try {
             const logger = resolveLogger(oapSdk, null);
             if (logger && typeof logger.error === 'function') {

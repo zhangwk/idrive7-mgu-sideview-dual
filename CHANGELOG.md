@@ -2,6 +2,18 @@
 
 本文件记录 Side View Dual 的版本更新。发布 `vX.Y.Z` 时，GitHub Release 的更新说明取自对应版本小节；`catalog` Release 只作为 mgu-store 索引。
 
+## [0.1.6] - 2026-12-20
+
+### Fixed
+
+- 应用不再改写入口点的名称和图标，只上报 `availability`：入口点由应用管理器从 `application.json` 用自身资源包插入，用应用自己的资源包写名称会在应用停止后让入口点失去名称；同时从 `rhmiData/application.json` 移除非标准的 `availability` 字段。
+- 应用状态通道（`appStatusProxyReady`）就绪时，前台启动立即上报 `registerActive`，避免应用管理器在启动后停止应用。
+- 修复 HMI 可见性判断：忽略启动过程中上报的空 `applicationStackChanged`，不再把应用误报为不可见；只有在前台出现过之后才上报隐藏。
+- 打开入口状态（`openEntryState`）被 HMI 拒绝或超时（点按后约 10 秒）时，直接 `openState('MAIN')` 打开设置页，不再停留在空白。
+- 修复 SOME/IP 代理创建：优先使用车机 oap-sdk 提供的 `someipBuilders.buildTypedProxy(interface, instance)`，随后 `init()` 与 `waitUntilAvailable()`；`buildAndInitTypedProxy` 仅作为回退。
+- 修复设置页文本写入：`setValue` 的单元名使用 `Text`，并缓存 `getByName` 结果，避免每 100 ms 重复全量扫描组件。
+- 启动过程写入 `<dataDir>/sideview-dual.log`（阶段、入口点与错误），便于车机排查。
+
 ## [0.1.5] - 2026-12-18
 
 ### Added

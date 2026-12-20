@@ -134,7 +134,13 @@ ls -ld "${SIDEDUAL_DATA_DIR:-$HOME/.sideview-dual}"
 ps -ef | grep -E 'sideview-dual|bridge/main.js'
 ```
 
-OAP 应用日志使用目标主机现有 OAP 日志工具读取。重点搜索以下错误码：
+OAP 应用日志使用目标主机现有 OAP 日志工具读取。OAP 应用还会把启动阶段写入 `<dataDir>/sideview-dual.log`（超过 1 MiB 时轮转为 `sideview-dual.log.1`），内容包括模块加载、`oap-sdk` 是否可用、HMI 是否就绪、入口点映射与打开结果；应用打不开时先看这个文件：
+
+```sh
+tail -n 100 "${SIDEDUAL_DATA_DIR:-$HOME/.sideview-dual}/sideview-dual.log"
+```
+
+重点搜索以下错误码：
 
 - `turnview_conflict`：Turn View 仍在运行或仍占用摄像头会话。
 - `mgu_unavailable`：`mgu-render` socket 不可用。
@@ -177,7 +183,7 @@ rm -f /dev/shm/sideview-dual/ctl.sock /dev/shm/mgu-video-sideview-dual
 
 通过 mgu-store 安装时，来源为 `zhangwk/idrive7-mgu-sideview-dual` 的 GitHub **Releases**，不是 Branch/Tags。发布采用“版本 Release + `catalog` 索引”：
 
-- 版本 Release `v0.1.5`：保存完整发布资产和更新记录，包括 `sideview-dual-tool@0.1.5.tgz`（receiver、bridge helper、systemd units 和许可证）、`sideview_dual@0.1.5.tgz`（扁平 OAP 应用包）、`sideview-dual-tool.png`（receiver 工具图标）和 `catalog.json`。每次版本更新新增独立的 `vX.Y.Z` Release，旧版本保留。
-- 索引 Release `catalog`：只保存 `sideview-dual-tool.png` 和 `catalog.json`，供 mgu-store 读取组件清单。`catalog.json` 中的 `artifact.url` 指向当前 `v0.1.5` Release。
+- 版本 Release `v0.1.6`：保存完整发布资产和更新记录，包括 `sideview-dual-tool@0.1.6.tgz`（receiver、bridge helper、systemd units 和许可证）、`sideview_dual@0.1.6.tgz`（扁平 OAP 应用包）、`sideview-dual-tool.png`（receiver 工具图标）和 `catalog.json`。每次版本更新新增独立的 `vX.Y.Z` Release，旧版本保留。
+- 索引 Release `catalog`：只保存 `sideview-dual-tool.png` 和 `catalog.json`，供 mgu-store 读取组件清单。`catalog.json` 中的 `artifact.url` 指向当前 `v0.1.6` Release。
 
 catalog 中应用 `sideview_dual` 通过 `requires` 依赖工具 `sideview-dual-tool`，因此工具会先安装。公共仓库无需 token；私有仓库只能在 mgu-store 运行环境中配置 token，不得写入仓库或日志。生成与校验步骤见 `docs/PUBLISHING.md`。

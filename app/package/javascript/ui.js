@@ -157,6 +157,17 @@ function createUi(options) {
     let lastError = null;
     let bindings = [];
     let boundNames = {};
+    const componentCache = {};
+
+    /* The SDK's getByName scans every component; look each name up once. */
+    function getComponent(name) {
+        if (Object.prototype.hasOwnProperty.call(componentCache, name)) {
+            return componentCache[name];
+        }
+        const component = resolveComponent(components, name);
+        if (component) componentCache[name] = component;
+        return component;
+    }
 
     function rememberError(err) {
         lastError = err && err.message ? err.message : String(err);
@@ -168,10 +179,10 @@ function createUi(options) {
     }
 
     function writeText(name, text) {
-        const component = resolveComponent(components, name);
+        const component = getComponent(name);
         if (!component || !hmiText || typeof hmiText.set !== 'function') return Promise.resolve();
         try {
-            return Promise.resolve(hmiText.set(component, 0, 0, text)).catch(function (err) {
+            return Promise.resolve(hmiText.set(component, 0, 'Text', text)).catch(function (err) {
                 rememberError(err);
             });
         } catch (err) {
@@ -278,7 +289,7 @@ function createUi(options) {
     function bind() {
         BUTTON_NAMES.forEach(function (name) {
             if (boundNames[name]) return;
-            const component = resolveComponent(components, name);
+            const component = getComponent(name);
             if (!component || typeof component.on !== 'function') return;
             const handler = function () {
                 const result = handleAction(name);

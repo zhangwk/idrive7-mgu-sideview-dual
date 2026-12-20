@@ -83,6 +83,11 @@ function createHarness(options) {
     };
     rhmi.openEntryState = function (uuid) {
         order.push('rhmi.openEntryState:' + uuid);
+        if (opts.failOpenEntry) return Promise.reject(new Error('INVALID_UUID'));
+        return Promise.resolve();
+    };
+    rhmi.openState = function (name) {
+        order.push('rhmi.openState:' + name);
         return Promise.resolve();
     };
 
@@ -128,6 +133,17 @@ function createHarness(options) {
         setAvailability: function (value) {
             order.push('entry.setAvailability:' + value);
             return Promise.resolve();
+        },
+        /* The app must leave the tile's name and icon to the app manager. */
+        entryPoint: {
+            setText: function (textId) {
+                order.push('entry.setText:' + textId);
+                return Promise.resolve();
+            },
+            setIcon: function (icon) {
+                order.push('entry.setIcon:' + icon);
+                return Promise.resolve();
+            }
         }
     };
     app.getEntryPoints = function () {
@@ -233,10 +249,18 @@ function flush() {
     });
 }
 
+function timerTick() {
+    return new Promise(function (resolve) {
+        setTimeout(resolve, 0);
+    });
+}
+
 async function waitFor(predicate, label) {
     for (let i = 0; i < 150; i += 1) {
         if (predicate()) return;
         await flush();
+        /* The HMI watcher polls on a timer, so let timers run as well. */
+        if (i % 4 === 3) await timerTick();
     }
     throw new Error('timed out waiting for ' + (label || 'condition'));
 }
@@ -326,6 +350,11 @@ module.exports = async function run() {
         'visible notifications must be deduplicated');
     harness.rhmi.emit('applicationStackChanged', {});
     harness.rhmi.emit('applicationStackChanged', {});
+    await flush();
+    assert.strictEqual(harness.counts('app.unregisterHmiVisible'), 0,
+        'the empty stack reported during startup must not hide the app');
+    harness.rhmi.emit('applicationStackChanged', { OTHER_APP: [] });
+    harness.rhmi.emit('applicationStackChanged', { OTHER_APP: [] });
     await flush();
     assert.strictEqual(harness.counts('app.unregisterHmiVisible'), 1,
         'hidden notifications must be deduplicated');
@@ -557,4 +586,43 @@ module.exports = async function run() {
 
     const missing = await assertRejects(appModule.startApp({ sdk: {}, app: {} }));
     assert.strictEqual(missing.message, 'OnlineApp is required');
+
+    /* The HMI refuses a tap's entry state after about 10 s; opening the state
+     * itself still shows the page. */
+    const openFailHarness = createHarness({ startReason: 'ENTRY_POINT', failOpenEntry: true });
+    const openFailResult = await appModule.startApp(openFailHarness.startOptions);
+    openFailHarness.app.emit('initialized');
+    await waitFor(function () {
+        return openFailHarness.counts('rhmi.openState:MAIN') === 1;
+    }, 'fallback openState after a refused entry state');
+    assert.strictEqual(openFailHarness.counts('rhmi.openEntryState:' + entryUuid), 1);
+    await openFailResult.cleanup();
+
+    /* A foreground start reports ACTIVE as soon as the app status channel is
+     * up, before MainApp would stop the app. */
+    const statusHarness = createHarness({ startReason: 'ENTRY_POINT' });
+    const statusResult = await appModule.startApp(statusHarness.startOptions);
+    statusHarness.app.emit('appStatusProxyReady');
+    await waitFor(function () {
+        return statusHarness.counts('app.registerActive') === 1;
+    }, 'registerActive on appStatusProxyReady');
+    statusHarness.app.emit('appStatusProxyReady');
+    await flush();
+    assert.strictEqual(statusHarness.counts('app.registerActive'), 1,
+        'appStatusProxyReady must report active once');
+    statusHarness.app.emit('initialized');
+    await waitFor(function () {
+        return statusHarness.counts('rhmi.openEntryState:' + entryUuid) === 1;
+    }, 'lifecycle after appStatusProxyReady');
+    assert.strictEqual(statusHarness.counts('app.registerActive'), 1,
+        'the lifecycle must not report active a second time');
+    await statusResult.cleanup();
+
+    /* A background start never reports ACTIVE. */
+    const backgroundStatus = createHarness({ startReason: '' });
+    const backgroundStatusResult = await appModule.startApp(backgroundStatus.startOptions);
+    backgroundStatus.app.emit('appStatusProxyReady');
+    await flush();
+    assert.strictEqual(backgroundStatus.counts('app.registerActive'), 0);
+    await backgroundStatusResult.cleanup();
 };
