@@ -1,6 +1,6 @@
 {
   "name": "sideview_dual",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Side View Dual: 原厂 360° 车型的左右侧视双屏显示应用",
   "main": "javascript/app.js",
   "private": false,

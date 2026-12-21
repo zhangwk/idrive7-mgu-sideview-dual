@@ -66,6 +66,41 @@ function sha256(data) {
     return crypto.createHash('sha256').update(data).digest('hex');
 }
 
+function paethPredictor(a, b, c) {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+}
+
+/* Every row filter PNG allows: None, Sub, Up, Average and Paeth. */
+function unfilterRgba(raw, width, height) {
+    const pixels = Buffer.alloc(width * height * 4);
+    const stride = 1 + width * 4;
+    for (let y = 0; y < height; y += 1) {
+        const row = y * stride;
+        const filter = raw[row];
+        assert.ok(filter >= 0 && filter <= 4, 'unsupported PNG filter ' + filter);
+        const out = y * width * 4;
+        for (let x = 0; x < width * 4; x += 1) {
+            const byte = raw[row + 1 + x];
+            const a = x >= 4 ? pixels[out + x - 4] : 0;
+            const b = y > 0 ? pixels[out - width * 4 + x] : 0;
+            const c = (x >= 4 && y > 0) ? pixels[out - width * 4 + x - 4] : 0;
+            let value = byte;
+            if (filter === 1) value = byte + a;
+            else if (filter === 2) value = byte + b;
+            else if (filter === 3) value = byte + ((a + b) >> 1);
+            else if (filter === 4) value = byte + paethPredictor(a, b, c);
+            pixels[out + x] = value & 0xff;
+        }
+    }
+    return pixels;
+}
+
 function decodeRgbaPng(buffer) {
     let offset = 8;
     let width = 0;
@@ -86,13 +121,7 @@ function decodeRgbaPng(buffer) {
         offset += 12 + length;
     }
     const raw = zlib.inflateSync(Buffer.concat(idat));
-    const pixels = Buffer.alloc(width * height * 4);
-    const stride = 1 + width * 4;
-    for (let y = 0; y < height; y += 1) {
-        assert.strictEqual(raw[y * stride], 0);
-        raw.copy(pixels, y * width * 4, y * stride + 1, (y + 1) * stride);
-    }
-    return { width: width, height: height, pixels: pixels };
+    return { width: width, height: height, pixels: unfilterRgba(raw, width, height) };
 }
 
 function expectReleaseFailure(tmp, name, receiverPath, matcher) {

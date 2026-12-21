@@ -50,6 +50,41 @@ function stateSids() {
     ];
 }
 
+function paethPredictor(a, b, c) {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+}
+
+/* Every row filter PNG allows: None, Sub, Up, Average and Paeth. */
+function unfilterRgba(raw, width, height) {
+    const pixels = Buffer.alloc(width * height * 4);
+    const stride = 1 + width * 4;
+    for (let y = 0; y < height; y += 1) {
+        const row = y * stride;
+        const filter = raw[row];
+        assert.ok(filter >= 0 && filter <= 4, 'unsupported PNG filter ' + filter);
+        const out = y * width * 4;
+        for (let x = 0; x < width * 4; x += 1) {
+            const byte = raw[row + 1 + x];
+            const a = x >= 4 ? pixels[out + x - 4] : 0;
+            const b = y > 0 ? pixels[out - width * 4 + x] : 0;
+            const c = (x >= 4 && y > 0) ? pixels[out - width * 4 + x - 4] : 0;
+            let value = byte;
+            if (filter === 1) value = byte + a;
+            else if (filter === 2) value = byte + b;
+            else if (filter === 3) value = byte + ((a + b) >> 1);
+            else if (filter === 4) value = byte + paethPredictor(a, b, c);
+            pixels[out + x] = value & 0xff;
+        }
+    }
+    return pixels;
+}
+
 function decodeRgbaPng(buffer) {
     assert.strictEqual(buffer.slice(0, 8).toString('hex'), '89504e470d0a1a0a');
     let offset = 8;
@@ -75,14 +110,7 @@ function decodeRgbaPng(buffer) {
     assert.strictEqual(bitDepth, 8);
     assert.strictEqual(colorType, 6);
     const raw = zlib.inflateSync(Buffer.concat(idat));
-    const pixels = Buffer.alloc(width * height * 4);
-    const stride = 1 + width * 4;
-    for (let y = 0; y < height; y += 1) {
-        const row = y * stride;
-        assert.strictEqual(raw[row], 0, 'icon PNG must use filter 0');
-        raw.copy(pixels, y * width * 4, row + 1, row + stride);
-    }
-    return { width: width, height: height, pixels: pixels };
+    return { width: width, height: height, pixels: unfilterRgba(raw, width, height) };
 }
 
 module.exports = async function run() {
@@ -165,12 +193,13 @@ module.exports = async function run() {
     assert.strictEqual(decoded.width, 140);
     assert.strictEqual(decoded.height, 140);
     assert.strictEqual(decoded.pixels[3], 0, 'icon corner must be transparent');
-    const topCenter = (10 * 140 + 70) * 4;
-    assert.deepStrictEqual(Array.prototype.slice.call(decoded.pixels, topCenter, topCenter + 4),
-        [10, 24, 46, 255]);
-    const divider = (70 * 140 + 70) * 4;
-    assert.deepStrictEqual(Array.prototype.slice.call(decoded.pixels, divider, divider + 4),
-        [48, 208, 242, 255]);
+    const center = (70 * 140 + 70) * 4;
+    assert.deepStrictEqual(Array.prototype.slice.call(decoded.pixels, center, center + 4),
+        [44, 103, 153, 255], 'the car roof at the centre of the tile');
+    const roofTop = (30 * 140 + 70) * 4;
+    assert.deepStrictEqual(Array.prototype.slice.call(decoded.pixels, roofTop, roofTop + 4),
+        [212, 227, 244, 255], 'the white car roof near the top');
+    assert.ok(icon.length < 128 * 1024, 'icon must stay under the 128 KiB limit');
 
     const permissions = readJson('permissions.json');
     assert.strictEqual(permissions.masterAccessTable.length, 15);

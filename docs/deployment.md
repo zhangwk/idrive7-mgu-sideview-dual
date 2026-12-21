@@ -183,7 +183,7 @@ rm -f /dev/shm/sideview-dual/ctl.sock /dev/shm/mgu-video-sideview-dual
 
 通过 mgu-store 安装时，来源为 `zhangwk/idrive7-mgu-sideview-dual` 的 GitHub **Releases**，不是 Branch/Tags。发布采用“版本 Release + `catalog` 索引”：
 
-- 版本 Release `v0.1.6`：保存完整发布资产和更新记录，包括 `sideview-dual-tool@0.1.6.tgz`（receiver、bridge helper、systemd units 和许可证）、`sideview_dual@0.1.6.tgz`（扁平 OAP 应用包）、`sideview-dual-tool.png`（receiver 工具图标）和 `catalog.json`。每次版本更新新增独立的 `vX.Y.Z` Release，旧版本保留。
-- 索引 Release `catalog`：只保存 `sideview-dual-tool.png` 和 `catalog.json`，供 mgu-store 读取组件清单。`catalog.json` 中的 `artifact.url` 指向当前 `v0.1.6` Release。
+- 版本 Release `v0.1.7`：保存完整发布资产和更新记录，包括 `sideview-dual-tool@0.1.7.tgz`（receiver、bridge helper、systemd units 和许可证）、`sideview_dual@0.1.7.tgz`（扁平 OAP 应用包）、`sideview-dual-tool.png`（receiver 工具图标）和 `catalog.json`。每次版本更新新增独立的 `vX.Y.Z` Release，旧版本保留。
+- 索引 Release `catalog`：只保存 `sideview-dual-tool.png` 和 `catalog.json`，供 mgu-store 读取组件清单。`catalog.json` 中的 `artifact.url` 指向当前 `v0.1.7` Release。
 
 catalog 中应用 `sideview_dual` 通过 `requires` 依赖工具 `sideview-dual-tool`，因此工具会先安装。公共仓库无需 token；私有仓库只能在 mgu-store 运行环境中配置 token，不得写入仓库或日志。生成与校验步骤见 `docs/PUBLISHING.md`。
